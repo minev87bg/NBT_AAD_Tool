@@ -251,10 +251,44 @@ object JjAa {
      * written, and a note about the car's gateway (for the head unit's own "Restart NBT" button), if relevant. */
     class Outcome(val version: String, val filesWritten: Int, val gatewayNote: String?)
 
+    /** Picks a gateway address out of either "netstat -rn"'s routing table ("default  <gw>  ...") or
+     * "route ... get default"'s block ("gateway: <gw>") - whichever of [GATEWAY_PROBES] below happened to work.
+     * Parsed here rather than piped through a shell one-liner (this head unit's shell has no awk, so a fragile
+     * "cut -f2" chain is one column-count away from silently picking the wrong field). Never a guess: skips
+     * "0.0.0.0" and any 169.254.x.x (link-local/APIPA) answer, neither of which is a real gateway. */
+    private fun parseGatewayFrom(text: String): String? {
+        val ipv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+        fun valid(ip: String) = ipv4.matches(ip) && ip != "0.0.0.0" && !ip.startsWith("169.254.")
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trim()
+            val afterGateway = line.substringAfter("gateway:", "").trim().substringBefore(' ')
+            if (afterGateway.isNotEmpty() && valid(afterGateway)) return afterGateway
+            val cols = line.split(Regex("\\s+"))
+            if (cols.firstOrNull() == "default") {
+                val gw = cols.getOrNull(1)
+                if (gw != null && valid(gw)) return gw
+            }
+        }
+        return null
+    }
+
+    /** Commands tried in order to read the head unit's own default route, over the SSH session already open to
+     * it. Plain "netstat -rn" is tried first since it is the standard tool for this; this head unit's own
+     * "netstat" turned out unable to load libsocket.so.3 from an SSH login's default library path ("ldd:FATAL:
+     * Could not load library libsocket.so.3"), a known QNX quirk where a network tool's shared library lives in
+     * the boot image (/proc/boot) rather than on the search path an SSH shell starts with - so later entries
+     * add /proc/boot (and /lib, /usr/lib, for variants where it is on disk instead) to LD_LIBRARY_PATH, and also
+     * try "route ... get default", a different BSD-style tool for the same question, in case only one of the
+     * two ever loads. Harmless either way: every entry is read-only. */
+    private val GATEWAY_PROBES = listOf(
+        "netstat -rn",
+        "LD_LIBRARY_PATH=/proc/boot:/lib:/usr/lib:\$LD_LIBRARY_PATH netstat -rn",
+        "route -n get default",
+        "LD_LIBRARY_PATH=/proc/boot:/lib:/usr/lib:\$LD_LIBRARY_PATH route -n get default",
+    )
+
     /**
-     * Asks the head unit itself for its own default gateway - "netstat -rn" over the SSH session already open to
-     * it, read back and parsed here rather than piped through a shell one-liner (this head unit's shell has no
-     * awk, so a fragile "cut -f2" chain is one column-count away from silently picking the wrong field).
+     * Asks the head unit itself for its own default gateway, trying [GATEWAY_PROBES] in order until one answers.
      *
      * This is the right address for nbt_reset to use, and the phone-side broadcast in [findGateway] below is
      * not: a phone connected through a WiFi repeater/ENET-relay dongle sees the car's gateway translated to
@@ -262,24 +296,19 @@ object JjAa {
      * internally; and a phone connected to the head unit's own built-in Android Auto hotspot sees no real car
      * network at all, only the head unit's self-assigned 169.254.199.x address. The head unit's own default
      * route has neither problem - it is its own OS reporting its own view, the same view nbt_reset itself will
-     * use. Returns null, never a guess, if the head unit currently has no default route (no live link to the
-     * car network right now, e.g. a bench setup with no ZGW cable connected) - excludes "0.0.0.0" and any
-     * 169.254.x.x (link-local/APIPA) answer, neither of which is a real gateway.
+     * use. Returns null, never a guess, if nothing in [GATEWAY_PROBES] comes back with a usable answer (e.g. a
+     * bench setup with no live link to the car network right now).
      */
     private fun headUnitGateway(ssh: SshSession): String? {
-        val r = try {
-            ssh.exec("netstat -rn", timeoutMs = 10_000)
-        } catch (e: Exception) {
-            AppLog.w("JjAa", "netstat -rn failed: ${e.javaClass.simpleName}: ${e.message}")
-            return null
-        }
-        if (r.exit != 0) return null
-        val ipv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
-        for (rawLine in r.text.lineSequence()) {
-            val cols = rawLine.trim().split(Regex("\\s+"))
-            if (cols.firstOrNull() != "default") continue
-            val gw = cols.getOrNull(1) ?: continue
-            if (ipv4.matches(gw) && gw != "0.0.0.0" && !gw.startsWith("169.254.")) return gw
+        for (cmd in GATEWAY_PROBES) {
+            val r = try {
+                ssh.exec(cmd, timeoutMs = 10_000)
+            } catch (e: Exception) {
+                AppLog.w("JjAa", "\"$cmd\" failed: ${e.javaClass.simpleName}: ${e.message}")
+                continue
+            }
+            if (r.exit != 0) continue
+            parseGatewayFrom(r.text)?.let { return it }
         }
         return null
     }
