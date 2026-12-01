@@ -252,11 +252,49 @@ object JjAa {
     class Outcome(val version: String, val filesWritten: Int, val gatewayNote: String?)
 
     /**
+     * Asks the head unit itself for its own default gateway - "netstat -rn" over the SSH session already open to
+     * it, read back and parsed here rather than piped through a shell one-liner (this head unit's shell has no
+     * awk, so a fragile "cut -f2" chain is one column-count away from silently picking the wrong field).
+     *
+     * This is the right address for nbt_reset to use, and the phone-side broadcast in [findGateway] below is
+     * not: a phone connected through a WiFi repeater/ENET-relay dongle sees the car's gateway translated to
+     * whatever address the relay assigned it, not necessarily the one the head unit's own network stack uses
+     * internally; and a phone connected to the head unit's own built-in Android Auto hotspot sees no real car
+     * network at all, only the head unit's self-assigned 169.254.199.x address. The head unit's own default
+     * route has neither problem - it is its own OS reporting its own view, the same view nbt_reset itself will
+     * use. Returns null, never a guess, if the head unit currently has no default route (no live link to the
+     * car network right now, e.g. a bench setup with no ZGW cable connected) - excludes "0.0.0.0" and any
+     * 169.254.x.x (link-local/APIPA) answer, neither of which is a real gateway.
+     */
+    private fun headUnitGateway(ssh: SshSession): String? {
+        val r = try {
+            ssh.exec("netstat -rn", timeoutMs = 10_000)
+        } catch (e: Exception) {
+            AppLog.w("JjAa", "netstat -rn failed: ${e.javaClass.simpleName}: ${e.message}")
+            return null
+        }
+        if (r.exit != 0) return null
+        val ipv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+        for (rawLine in r.text.lineSequence()) {
+            val cols = rawLine.trim().split(Regex("\\s+"))
+            if (cols.firstOrNull() != "default") continue
+            val gw = cols.getOrNull(1) ?: continue
+            if (ipv4.matches(gw) && gw != "0.0.0.0" && !gw.startsWith("169.254.")) return gw
+        }
+        return null
+    }
+
+    /**
      * Installs or updates the package on the head unit at [host] (plain SSH, user root - the password is
      * asked for by the caller and passed in [password], never stored; [port] is 22 unless the caller's address
-     * carried its own, e.g. a VPN/ENET-relay setup that remaps it). [findGateway] is called only if the
-     * payload includes nbt_reset and no gateway is already stored on the head unit; a null result is not an
-     * error - it only means the head unit's own "Restart NBT" page will say its gateway is not set yet.
+     * carried its own, e.g. a VPN/ENET-relay setup that remaps it). If the payload includes nbt_reset, the
+     * head unit's own default route ([headUnitGateway]) is asked first; [findGateway] (the phone-side broadcast
+     * discovery) only runs as a last resort, if the head unit has no default route right now AND nothing is
+     * already stored. Whatever is found is compared against what is already stored on the head unit and the
+     * stored value is corrected if it differs, rather than left stale from an earlier install (the earlier
+     * write-once behaviour meant a value captured once, e.g. via a relay dongle, could never self-correct). A
+     * null result anywhere is not an error - it only means the head unit's own "Restart NBT" page will say its
+     * gateway is not set yet.
      */
     fun install(
         host: String,
@@ -311,18 +349,24 @@ object JjAa {
             var gatewayNote: String? = null
             if (ordered.any { it.target.endsWith("/nbt_reset") }) {
                 val gatewayFile = "$RT_DIR/gateway"
-                val already = ssh.exec("test -s '$gatewayFile'").exit == 0
-                if (!already) {
-                    val gw = findGateway()
-                    gatewayNote = if (gw != null) {
-                        ssh.putAtomic("$gw\n".toByteArray(), gatewayFile, "644")
-                        "Found and stored the car's gateway for \"Restart NBT\": $gw"
-                    } else {
+                val stored = ssh.exec("cat '$gatewayFile'").takeIf { it.exit == 0 }?.text?.trim()?.ifEmpty { null }
+                val gw = headUnitGateway(ssh) ?: stored ?: findGateway()
+                gatewayNote = when {
+                    gw == null ->
                         "The car's gateway was not found - \"Restart NBT\" on the head unit's page will not work " +
                             "until its address is set (the installer's own Gateway/Search can also do that)."
+                    gw != stored -> {
+                        ssh.putAtomic("$gw\n".toByteArray(), gatewayFile, "644")
+                        if (stored == null) {
+                            "Found and stored the car's gateway for \"Restart NBT\": $gw"
+                        } else {
+                            "Corrected the car's gateway for \"Restart NBT\" (was $stored, is actually $gw, read " +
+                                "from the head unit's own routing table)."
+                        }
                     }
-                    rep.say(gatewayNote, if (gw != null) Level.OK else Level.WARN)
+                    else -> null
                 }
+                if (gatewayNote != null) rep.say(gatewayNote, if (gw != null) Level.OK else Level.WARN)
             }
             ssh.exec("echo '${payload.manifest.version}' > '$RT_DIR/VERSION'")
             rep.say("Done: now restart iDrive, then Multimedia -> Android Auto / CarPlay.", Level.OK)
