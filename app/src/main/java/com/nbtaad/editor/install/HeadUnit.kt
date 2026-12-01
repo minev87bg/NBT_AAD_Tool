@@ -6,6 +6,7 @@ import com.nbtaad.editor.contribute.LogSession
 import com.nbtaad.editor.contribute.LogSessions
 import com.nbtaad.editor.log.AppLog
 import com.nbtaad.editor.net.SshCancelled
+import com.nbtaad.editor.net.SshConfig
 import com.nbtaad.editor.net.SshSession
 import com.nbtaad.editor.update.UpdateLogic
 import java.io.IOException
@@ -408,9 +409,13 @@ object HeadUnit {
             out
         }
 
-    /** The commands and folders the SSH login has, as text for the person to read or send on. */
-    fun diagnose(host: String): String =
-        SshSession(host).use { ssh ->
+    /** The commands and folders the SSH login has, as text for the person to read or send on. [port] lets this
+     * run against a head unit reached through a VPN/ENET-relay setup that remaps it (see [parseHostPort]) - EVO's
+     * hub always uses the default, but the original-NBT and MGU screens pass their own. The EVO-shaped
+     * "NBT-AAD folder"/"Plugin folder" lines are harmless noise on a platform that does not have them: they just
+     * read "not found". */
+    fun diagnose(host: String, port: Int = SshConfig.PORT): String =
+        SshSession(host, port = port).use { ssh ->
             val lay = try { locate(ssh) } catch (e: Exception) { null }
             val r = ssh.exec(RemoteScripts.diagnose(), timeoutMs = 40_000)
             buildString {

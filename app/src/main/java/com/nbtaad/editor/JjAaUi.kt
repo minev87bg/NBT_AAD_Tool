@@ -18,8 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -194,13 +196,36 @@ private fun JjUnitCard(inst: JjAaController) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedButton(
-                onClick = { inst.readUnit() },
-                enabled = !inst.working,
-                modifier = Modifier.padding(top = 8.dp),
-            ) { Text("CHECK", fontSize = 12.sp) }
+            Row(Modifier.padding(top = 8.dp)) {
+                OutlinedButton(onClick = { inst.readUnit() }, enabled = !inst.working) { Text("CHECK", fontSize = 12.sp) }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = { inst.diagnose() },
+                    enabled = !inst.working && !inst.diagBusy,
+                ) { Text("TOOLS CHECK", fontSize = 12.sp) }
+            }
         }
     }
+    inst.diagText?.let { JjDiagDialog(inst, it) }
+}
+
+/** Same idea as EVO's DiagDialog (InstallUi.kt): what the SSH login's shell has - commands, and what's in its
+ * standard folders. Useful here for things like checking whether nc/python exist, before relying on them. */
+@Composable
+private fun JjDiagDialog(inst: JjAaController, text: String) {
+    val clip = LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = { if (!inst.diagBusy) inst.dismissDiagnose() },
+        title = { Text("What the head unit's SSH login has") },
+        text = {
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                Text(text, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                if (inst.diagBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { inst.dismissDiagnose() }, enabled = !inst.diagBusy) { Text("Close") } },
+        dismissButton = { TextButton(onClick = { clip.setText(AnnotatedString(text)) }) { Text("Copy") } },
+    )
 }
 
 @Composable

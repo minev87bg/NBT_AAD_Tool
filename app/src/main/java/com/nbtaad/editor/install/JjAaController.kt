@@ -76,6 +76,11 @@ class JjAaController(
     var unitMessage by mutableStateOf(""); private set
     var unitError by mutableStateOf(false); private set
 
+    // "Tools check": the same read-only command/folder listing EVO's hub offers, reusing HeadUnit.diagnose - useful
+    // here too, e.g. to see whether this head unit's shell even has nc/python for a from-device gateway discovery.
+    var diagBusy by mutableStateOf(false); private set
+    var diagText by mutableStateOf<String?>(null); private set
+
     /** The original NBT's root password. Defaults to the same one this app already uses for NBT-AAD/EVO - the
      * same QNX lineage is likely to share it - but it is editable, since this is a different head unit and that
      * is not confirmed. Never stored. */
@@ -294,6 +299,30 @@ class JjAaController(
                 unitBusy = false
             }
         }
+    }
+
+    /** Which commands this head unit's shell has, and what's in its standard folders - the same listing EVO's
+     * "Tools check" shows, just pointed at whichever host/port this screen is currently using. */
+    fun diagnose() {
+        if (diagBusy) return
+        diagBusy = true
+        diagText = "Asking the head unit…"
+        val (h, port) = effectiveHostPort
+        scope.launch(Dispatchers.IO) {
+            try {
+                diagText = HeadUnit.diagnose(h, port)
+                AppLog.i("JjAa", "TOOLS CHECK:\n" + diagText)
+            } catch (e: Exception) {
+                AppLog.w("JjAa", "TOOLS CHECK failed: ${e.javaClass.simpleName}: ${e.message}")
+                diagText = "Could not ask the head unit: ${friendlyError(e)}"
+            } finally {
+                diagBusy = false
+            }
+        }
+    }
+
+    fun dismissDiagnose() {
+        diagText = null
     }
 
     private fun findGateway(): String? = try {
