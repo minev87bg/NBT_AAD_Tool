@@ -35,12 +35,12 @@ fun HubMguScreen(vm: MainViewModel) {
         Text("iDrive 7 / iDrive 8 (MGU)", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Early support, built on robertnisipeanu/mgu-store" +
-                (vm.detect.hu?.let { ", head unit $it" } ?: ""),
+            "Early support, built on robertnisipeanu/mgu-store",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        ConnectionStatusLine(vm)
         TextButton(onClick = { vm.switchPlatform() }, contentPadding = PaddingValues(0.dp)) {
             Text("Not this? Switch platform", fontSize = 11.sp)
         }
@@ -112,6 +112,8 @@ fun HubMguScreen(vm: MainViewModel) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        Spacer(Modifier.height(8.dp))
+        AppLogButton(vm)
         Spacer(Modifier.height(16.dp))
     }
 }

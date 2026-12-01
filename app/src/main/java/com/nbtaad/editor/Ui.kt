@@ -137,6 +137,30 @@ fun App(vm: MainViewModel) {
     }
 }
 
+/**
+ * "Vehicle X, head unit Y" (or "No vehicle connected"): the one place this is worded, so every platform's hub -
+ * EVO's, the original NBT's, MGU's - says the same thing about the same two pieces of shared state ([MainViewModel.detect]
+ * doesn't belong to any one platform). Used to read the same on every hub, not just Sq00ky's EVO one.
+ */
+@Composable
+internal fun ConnectionStatusLine(vm: MainViewModel) {
+    Text(
+        if (vm.detect.hu == null && vm.detect.vin == null) "No vehicle connected: you can still look around"
+        else "Vehicle ${vm.detect.vin ?: "(VIN unknown)"}, head unit ${vm.detect.hu ?: "?"}",
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+    )
+}
+
+/** Opens [AppLogDialog], which is already shown at the root of [App] regardless of [MainViewModel.screen] - this
+ * button is the part that was missing from the original-NBT and MGU hubs, so the log was only ever reachable from
+ * Sq00ky's EVO hub. */
+@Composable
+internal fun AppLogButton(vm: MainViewModel) {
+    TextButton(onClick = { vm.showLog = true }) { Text("app log", fontSize = 12.sp) }
+}
+
 /** What the app writes down about its work (for finding out what went wrong): save it to a file and send it along. */
 @Composable
 internal fun AppLogDialog(vm: MainViewModel) {

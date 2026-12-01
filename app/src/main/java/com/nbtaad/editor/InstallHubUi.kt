@@ -114,11 +114,11 @@ fun HubNbt1Screen(vm: MainViewModel) {
         Text("NBT Android Auto", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(4.dp))
         Text(
-            "The original, non-Evo NBT (2012/07-2015/09)" +
-                (vm.detect.hu?.let { ", head unit $it" } ?: ""),
+            "The original, non-Evo NBT (2012/07-2015/09)",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        ConnectionStatusLine(vm)
         TextButton(onClick = { vm.switchPlatform() }, contentPadding = PaddingValues(0.dp)) {
             Text("Not this? Switch platform", fontSize = 11.sp)
         }
@@ -129,6 +129,8 @@ fun HubNbt1Screen(vm: MainViewModel) {
             info = "Gets its releases from GitHub (or a file already on the phone) and installs over SSH, the same " +
                 "way its own installer does.",
         ) { vm.chooseJjAa() }
+        Spacer(Modifier.height(8.dp))
+        AppLogButton(vm)
         Spacer(Modifier.height(16.dp))
     }
 }

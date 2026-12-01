@@ -73,12 +73,7 @@ fun HubScreen(vm: MainViewModel) {
         Spacer(Modifier.height(64.dp))
         Text("What do you want to do?", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(4.dp))
-        Text(
-            if (vm.detect.hu == null && vm.detect.vin == null) "No vehicle connected: you can still look around"
-            else "Vehicle ${vm.detect.vin ?: "(VIN unknown)"}, head unit ${vm.detect.hu ?: "?"}",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        ConnectionStatusLine(vm)
         TextButton(onClick = { vm.switchPlatform() }, contentPadding = PaddingValues(0.dp)) {
             Text("Not NBT EVO? Switch platform", fontSize = 11.sp)
         }
@@ -136,7 +131,7 @@ fun HubScreen(vm: MainViewModel) {
             ink = Color(0xFF3A2500),
         ) { vm.chooseExperimental() }
         Spacer(Modifier.height(8.dp))
-        TextButton(onClick = { vm.showLog = true }) { Text("app log", fontSize = 12.sp) }
+        AppLogButton(vm)
         UpdateBanner(vm)
         Spacer(Modifier.height(16.dp))
     }
