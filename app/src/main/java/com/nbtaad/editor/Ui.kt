@@ -129,11 +129,27 @@ fun App(vm: MainViewModel) {
                 Screen.JJ_AA -> JjAaTheme { JjAaScreen(vm) }
             }
             ThemeToggle(vm, Modifier.align(Alignment.TopStart).padding(4.dp))
+            Column(
+                Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 12.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                MoreMenu(vm, Modifier)
+                Text(
+                    "v${vm.appVersion}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp, end = 2.dp),
+                )
+            }
         }
         if (vm.showLog) AppLogDialog(vm)
         if (vm.askDongle) DongleDialog(vm)
         if (vm.connectDialog) ConnectAgainDialog(vm)
         if (vm.showUpdateDialog) UpdateAvailableDialog(vm)
+        if (vm.manualDialog) ManualDialog(vm)
+        if (vm.probeDialog) ProbeDialog(vm)
+        if (vm.resetWindowOpen) ResetWindowDialog(vm)
+        if (vm.connectionStatusDialog) ConnectionStatusDialog(vm)
     }
 }
 
@@ -220,8 +236,8 @@ private fun ThemeToggle(vm: MainViewModel, modifier: Modifier) {
 // Shared with the Hub page (the app's home page)
 // =========================================================================
 
-/** The three dots at the top right of the Hub page: the tools that are not needed every time. The app log has its
- *  own button on that page already, so it is not repeated here. */
+/** The three dots at the top right, next to [ThemeToggle] - shown over every screen from [App], not just one
+ *  platform's hub, the same tools regardless of whether EVO, the original NBT or MGU is the one connected. */
 @Composable
 internal fun MoreMenu(vm: MainViewModel, modifier: Modifier) {
     var open by remember { mutableStateOf(false) }
@@ -237,10 +253,52 @@ internal fun MoreMenu(vm: MainViewModel, modifier: Modifier) {
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Connection status") }, onClick = { open = false; vm.connectionStatusDialog = true })
+            DropdownMenuItem(text = { Text("App log") }, onClick = { open = false; vm.showLog = true })
             DropdownMenuItem(text = { Text("Manual IPs") }, onClick = { open = false; vm.manualDialog = true })
             DropdownMenuItem(text = { Text("Port probe") }, onClick = { open = false; vm.openProbe() })
             DropdownMenuItem(text = { Text("Reset") }, onClick = { open = false; vm.openResetWindow() })
         }
+    }
+}
+
+/**
+ * "Connection status" from the 3-dot menu: everything [MainViewModel.detect] knows right now, in one place, on
+ * whatever screen that was needed from - not just the line each hub already shows for its own platform.
+ */
+@Composable
+internal fun ConnectionStatusDialog(vm: MainViewModel) {
+    val d = vm.detect
+    AlertDialog(
+        onDismissRequest = { vm.connectionStatusDialog = false },
+        title = { Text("Connection status") },
+        text = {
+            Column {
+                StatusRow("Vehicle found", if (d.carFound) "Yes" else "No")
+                StatusRow("VIN", d.vin ?: "unknown")
+                StatusRow("Gateway (ZGW)", d.zgw ?: "unknown")
+                StatusRow("Head unit", d.hu ?: "unknown")
+                StatusRow("SSH", if (d.ssh) "Open" else "Not open (or not checked yet)")
+                if (d.viaCarWifi) StatusRow("Reached via", "the car's own Android Auto WiFi (no gateway on that network)")
+                if (d.pfBlocked) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Android Auto answers on the car's own WiFi, but the head unit's packet filter is blocking SSH there.",
+                        fontSize = 12.sp,
+                        color = Amber,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.connectionStatusDialog = false }) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun StatusRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(value, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1.4f))
     }
 }
 

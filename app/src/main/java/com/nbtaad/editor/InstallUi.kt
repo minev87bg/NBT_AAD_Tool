@@ -136,24 +136,9 @@ fun HubScreen(vm: MainViewModel) {
         Spacer(Modifier.height(16.dp))
     }
 
-    Column(
-        Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 12.dp),
-        horizontalAlignment = Alignment.End,
-    ) {
-        MoreMenu(vm, Modifier)
-        Text(
-            "v${vm.appVersion}",
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp, end = 2.dp),
-        )
-    }
   }
 
     if (vm.askDraft) DraftDialog(vm)
-    if (vm.manualDialog) ManualDialog(vm)
-    if (vm.probeDialog) ProbeDialog(vm)
-    if (vm.resetWindowOpen) ResetWindowDialog(vm)
 }
 
 private val HeroText = Color(0xFF0B2A14)

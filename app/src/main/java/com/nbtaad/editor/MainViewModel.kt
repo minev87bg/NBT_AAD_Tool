@@ -419,6 +419,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var askDraft by mutableStateOf(false)
     var manualDialog by mutableStateOf(false)
+
+    /** "Connection status" from the global 3-dot menu ([MoreMenu]/[ConnectionStatusDialog]): just a read-out of
+     * [detect], nothing it changes - open everywhere, unlike the platform hubs' own status line. */
+    var connectionStatusDialog by mutableStateOf(false)
     private var pollJob: Job? = null
 
     // ---------------- the car's network and the dongle (this session only) ----------------
