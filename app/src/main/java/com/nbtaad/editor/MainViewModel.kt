@@ -225,6 +225,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var platformMessage by mutableStateOf(""); private set
     var platformError by mutableStateOf(false); private set
 
+    /** Set the first time any platform is entered (auto-detected or picked by hand) and never cleared again this
+     * process - not the same as [platform], which [switchPlatform] does reset, on purpose, so it can tell "this is
+     * the app's first launch" (scan and jump straight in, as always) apart from "the person came back to this page
+     * on purpose to pick again" (scan, but only light up the answer - see [suggestedPlatform] - and let them tap). */
+    private var everEnteredHub = false
+
+    /** A finished, unrequested scan's answer, only while [everEnteredHub] - the Platform page blinks the matching
+     * button for a couple of seconds and then calls [clearSuggestedPlatform], rather than being sent there itself. */
+    var suggestedPlatform by mutableStateOf<Platform?>(null); private set
+
+    fun clearSuggestedPlatform() {
+        suggestedPlatform = null
+    }
+
     /** CHECK PLATFORM: reads the head unit's live bootloader id over the car's gateway. Read-only, no
      * SecurityAccess - the same kind of UDS call this app already makes for the VIN and the coding
      * datagroups, over the same gateway connection jjAa's own gateway lookup already reaches. */
@@ -266,7 +280,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         Platform.ORIGINAL_NBT -> "the original NBT."
                         Platform.MGU -> "iDrive 7/8 (MGU)."
                     }
-                    applyPlatform(p)
+                    if (everEnteredHub) suggestedPlatform = p else applyPlatform(p)
                 }
             } catch (e: Exception) {
                 AppLog.w("Platform", "Check platform failed: ${e.javaClass.simpleName}: ${e.message}")
@@ -287,6 +301,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The result (read automatically or picked by hand) opens that platform's own hub. */
     private fun applyPlatform(p: Platform) {
+        everEnteredHub = true
+        suggestedPlatform = null
         platform = p
         screen = when (p) {
             Platform.EVO -> Screen.HUB
@@ -301,6 +317,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         platform = null
         platformMessage = ""
         platformError = false
+        suggestedPlatform = null
         screen = Screen.PLATFORM
     }
 

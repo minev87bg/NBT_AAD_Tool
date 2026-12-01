@@ -9,6 +9,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -17,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 // =========================================================================
 // Platform: the app's own front door. Nothing else needs to know which head unit generation this is
@@ -31,8 +36,22 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun PlatformScreen(vm: MainViewModel) {
+    // Only the app's first launch jumps straight into the matching hub on its own; a later visit to this page -
+    // "switch platform", basically - still scans, but only blinks the answer (see suggestedPlatform) and leaves
+    // the actual choice to a tap, so coming back here to change platforms never immediately bounces you back out.
     LaunchedEffect(Unit) {
-        if (vm.platform == null && !vm.platformBusy) vm.checkPlatform()
+        if (!vm.platformBusy) vm.checkPlatform()
+    }
+    var blinkOn by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.suggestedPlatform) {
+        if (vm.suggestedPlatform == null) return@LaunchedEffect
+        val until = System.currentTimeMillis() + 2000
+        while (System.currentTimeMillis() < until) {
+            blinkOn = !blinkOn
+            delay(250)
+        }
+        blinkOn = false
+        vm.clearSuggestedPlatform()
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -76,28 +95,50 @@ fun PlatformScreen(vm: MainViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                    OutlinedButton(
+                    PlatformPickButton(
+                        label = "NBT EVO",
+                        lit = blinkOn && vm.suggestedPlatform == Platform.EVO,
+                        enabled = !vm.platformBusy,
                         onClick = { vm.choosePlatform(Platform.EVO) },
-                        enabled = !vm.platformBusy,
                         modifier = Modifier.weight(1f),
-                    ) { Text("NBT EVO", fontSize = 13.sp) }
+                    )
                     Spacer(Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = { vm.choosePlatform(Platform.ORIGINAL_NBT) },
+                    PlatformPickButton(
+                        label = "Original NBT",
+                        lit = blinkOn && vm.suggestedPlatform == Platform.ORIGINAL_NBT,
                         enabled = !vm.platformBusy,
+                        onClick = { vm.choosePlatform(Platform.ORIGINAL_NBT) },
                         modifier = Modifier.weight(1f),
-                    ) { Text("Original NBT", fontSize = 13.sp) }
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { vm.choosePlatform(Platform.MGU) },
+                PlatformPickButton(
+                    label = "iDrive 7/8 (MGU)",
+                    lit = blinkOn && vm.suggestedPlatform == Platform.MGU,
                     enabled = !vm.platformBusy,
+                    onClick = { vm.choosePlatform(Platform.MGU) },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("iDrive 7/8 (MGU)", fontSize = 13.sp) }
+                )
             }
         }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+/** One of the three manual picks. [lit] is the 2-second blink (see [PlatformScreen]) saying "this is what the
+ * unrequested scan found" - a hint, not a selection; tapping any of the three is still what actually chooses. */
+@Composable
+private fun PlatformPickButton(label: String, lit: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        colors = if (lit) {
+            ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+        } else {
+            ButtonDefaults.outlinedButtonColors()
+        },
+    ) { Text(label, fontSize = 13.sp, fontWeight = if (lit) FontWeight.Bold else FontWeight.Normal) }
 }
 
 // =========================================================================
