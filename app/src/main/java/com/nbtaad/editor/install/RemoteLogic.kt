@@ -41,6 +41,8 @@ class UnitStatus(
      * and nbt-aad.env could not be looked at, only the plugin and the daemon's log. [aaDir] is a path on hu-omap.
      */
     val otherNode: Boolean = false,
+    /** A clean head unit: the iDrive Plugins folder is there and [aaDir] (/opt/aa) is not, nor any other install. An install makes it. */
+    val fresh: Boolean = false,
 ) {
     val hasDaemon: Boolean get() = Names.DAEMON in files
     val hasPreviousDaemon: Boolean get() = "nbt-aad.old" in files
@@ -66,12 +68,12 @@ class UnitStatus(
         UnitStatus(
             aaDir, pluginDir, files, pluginFiles, hasOldPlugin, version, envText, envMissing,
             daemonFile = file, daemonUnreadable = file == null, runningVersion = runningVersion, nbtApps = nbtApps,
-            otherNode = otherNode,
+            otherNode = otherNode, fresh = fresh,
         )
 
     /** One line for the log: where the folders are and what is in them. */
     fun describe(): String =
-        "folder $aaDir${if (nbtApps) " (installed by NBTApps${if (otherNode) ", on the other processor: not seen from this login" else ""})" else ""}, plugin $pluginDir, version $installedVersion${if (versionFromLog) " (from the daemon's log)" else ""}, files " +
+        "folder $aaDir${if (fresh) " (not there yet: a clean head unit)" else ""}${if (nbtApps) " (installed by NBTApps${if (otherNode) ", on the other processor: not seen from this login" else ""})" else ""}, plugin $pluginDir, version $installedVersion${if (versionFromLog) " (from the daemon's log)" else ""}, files " +
             files.entries.joinToString { "${it.key}(${it.value.size}${if (it.value.executable) ",exec" else ""})" } +
             ", ${pluginFiles.size} plugin files, old plugin $hasOldPlugin" +
             (daemonFile?.let { ", daemon read back ${it.size} bytes sha256 ${it.sha256.take(16)}" }
@@ -492,7 +494,7 @@ object RemoteScripts {
     fun status(aa: String, pl: String?, withEnv: Boolean = false, env: String = aa): String =
         sh(statusPart(pl != null) + "\n" + BUILD_PART + (if (withEnv) "\n" + ENV_PART else "") + "\nexit 0", aa, pl ?: "", env)
 
-    fun parseStatus(aa: String?, pl: String?, out: String, nbtApps: Boolean = false, otherNode: Boolean = false): UnitStatus {
+    fun parseStatus(aa: String?, pl: String?, out: String, nbtApps: Boolean = false, otherNode: Boolean = false, fresh: Boolean = false): UnitStatus {
         val files = LinkedHashMap<String, FileState>()
         val plugin = LinkedHashMap<String, Long>()
         var oldPlugin = false
@@ -537,7 +539,7 @@ object RemoteScripts {
         }
         return UnitStatus(
             aa, pl, files, plugin, oldPlugin, version, envText, envMissing, runningVersion = runningVersion, nbtApps = nbtApps,
-            otherNode = otherNode,
+            otherNode = otherNode, fresh = fresh,
         )
     }
 
@@ -570,8 +572,10 @@ object RemoteScripts {
      * an existing file keeps it, so the new daemon is executable without `chmod`, which the head unit's SSH login does
      * not have. For the plugin it is a folder, filled with the current files first when only some of them are replaced.
      */
-    fun prepare(aa: String, pl: String?, daemon: Boolean, plugin: Boolean, keepOld: Boolean): String = sh(
+    fun prepare(aa: String, pl: String?, daemon: Boolean, plugin: Boolean, keepOld: Boolean, makeAa: Boolean = false): String = sh(
         REMOUNT_PART + "\n" +
+            // a clean head unit has no /opt/aa yet: made once the partition is writable (its parent, /opt, is always there)
+            (if (makeAa) "if [ ! -d @AA@ ]; then mkdir @AA@ || exit 52; fi\n" else "") +
             "cd @AA@ || exit 51\n" +
             "rm -rf nbt-aad.new NbtAad.new\n" +
             (if (daemon) STAGE_DAEMON_PART + "\n" else "") +
@@ -997,6 +1001,7 @@ object RemoteScripts {
 
     fun exitMeaning(code: Int): String = when (code) {
         11, 21, 31, 36, 41, 51 -> "the NBT-AAD folder could not be entered"
+        52 -> "the NBT-AAD folder (/opt/aa) could not be made"
         12 -> "the old daemon could not be renamed"
         13 -> "the new daemon could not be moved into place (the old one was put back)"
         14 -> "the new daemon is not executable and the head unit's SSH login has no way to make it so"
