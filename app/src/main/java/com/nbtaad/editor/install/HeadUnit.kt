@@ -52,6 +52,8 @@ object HeadUnit {
         val viaHop: Boolean = false,
         /** The Plugins folder iDrive loads plugins from, when it is there (also when the NbtAad folder in it is not: an uninstall removes that). */
         val pluginsParent: String? = null,
+        /** A clean head unit: [aa] (/opt/aa) is not there yet and an install makes it. Nothing else of Android Auto is on the unit. */
+        val fresh: Boolean = false,
     ) {
         /** Where the plugin goes: its folder, or the place for a new one when only the Plugins folder is there. */
         val pluginTarget: String? get() = plugin ?: pluginsParent?.let { "${it.trimEnd('/')}/NbtAad" }
@@ -79,6 +81,21 @@ object HeadUnit {
             loc.nbtApp != null -> Layout(loc.nbtApp, loc.plugin, nbtApps = true, env = loc.nbtData ?: loc.nbtApp, viaHop = loc.viaHop, pluginsParent = loc.pluginsParent)
             else -> null
         }
+    }
+
+    /**
+     * A clean head unit: iDrive's Plugins folder is there, and nothing of Android Auto in any layout (no /opt/aa, no
+     * NBTApps package). An install makes /opt/aa, next to the Plugins folder that was found (the same /opt). Null when
+     * something of Android Auto is there after all, or when there is no Plugins folder. Used only for the status and
+     * the install: what removes or swaps files still needs a real folder.
+     */
+    internal fun freshLayoutOf(out: String): Layout? {
+        val loc = RemoteScripts.parseLocated(out)
+        if (loc.aa != null || loc.nbtApp != null) return null
+        val parent = loc.pluginsParent?.trimEnd('/') ?: return null
+        val root = parent.removeSuffix(RemoteScripts.PLUGINS_PARENT)
+        if (root == parent) return null // not named as expected: no guessing where /opt is
+        return Layout("${root}opt/aa", loc.plugin, daemonHere = false, pluginsParent = parent, fresh = true)
     }
 
     /** The folder nbt-aad.env is in: where the daemon of this install reads it (null: no install found). */
@@ -181,13 +198,29 @@ object HeadUnit {
         return layoutOf(text) ?: throw notFound(ssh)
     }
 
+    /**
+     * None of the known layouts: a clean head unit when Android Auto is not anywhere else either and iDrive's Plugins
+     * folder is there; otherwise what [notFound] says (an install in a layout this app does not know, or nothing).
+     */
+    private fun cleanLayout(ssh: SshSession, probeText: String): Layout {
+        foreignOf(ssh, probeText)?.let { throw UnfamiliarLayout(it) }
+        return freshLayoutOf(probeText) ?: throw notFound(ssh, probeText)
+    }
+
+    /** [locate], but a clean head unit is a layout too ([cleanLayout]). For the status, which has to tell "not installed yet". */
+    private fun locateOrClean(ssh: SshSession): Layout {
+        layoutOf(ssh.exec(RemoteScripts.locate()).text)?.let { return it }
+        return cleanLayout(ssh, ssh.exec(RemoteScripts.probe(), timeoutMs = 60_000).text)
+    }
+
     /** The first look at the head unit, in one command: where the folders are, and whether Android Auto runs. */
     private class Probe(val layout: Layout, val scan: ProcScan)
 
-    private fun probe(ssh: SshSession): Probe {
+    private fun probe(ssh: SshSession, allowClean: Boolean = false): Probe {
         val text = ssh.exec(RemoteScripts.probe(), timeoutMs = 60_000).text
-        val lay = layoutOf(text) ?: throw notFound(ssh, text)
-        stray(ssh, lay, text)?.let { throw UnfamiliarLayout(it) }
+        val lay = layoutOf(text) ?: if (allowClean) cleanLayout(ssh, text) else throw notFound(ssh, text)
+        // a clean head unit has been looked at for Android Auto elsewhere already (cleanLayout)
+        if (!lay.fresh) stray(ssh, lay, text)?.let { throw UnfamiliarLayout(it) }
         return Probe(lay, RemoteScripts.parseProc(text))
     }
 
@@ -198,6 +231,7 @@ object HeadUnit {
             ssh.exec(RemoteScripts.status(lay.aa, lay.plugin, withEnv && !lay.viaHop, lay.env), timeoutMs = 60_000).text,
             nbtApps = lay.nbtApps,
             otherNode = lay.viaHop,
+            fresh = lay.fresh,
         )
 
     /** The wide look for the log (see [RemoteScripts.deepLook]); never allowed to spoil the status. */
@@ -238,13 +272,13 @@ object HeadUnit {
      */
     fun status(host: String): UnitStatus =
         SshSession(host).use { ssh ->
-            val lay = locate(ssh)
+            val lay = locateOrClean(ssh)
             // no nbt-aad in the folder: if one runs from somewhere else, that is where Android Auto is
-            if (!lay.nbtApps && !lay.daemonHere) {
+            if (!lay.nbtApps && !lay.daemonHere && !lay.fresh) {
                 stray(ssh, lay, ssh.exec(RemoteScripts.probe(), timeoutMs = 60_000).text)?.let { throw UnfamiliarLayout(it) }
             }
             val s = readStatus(ssh, lay, withEnv = true)
-            if (!s.hasDaemon) deepLook(ssh)
+            if (!s.hasDaemon && !lay.fresh) deepLook(ssh)
             s
         }
 
@@ -546,10 +580,10 @@ object HeadUnit {
         rep.say("Logging in to $host…", Level.INFO)
         return SshSession(host).use { ssh ->
             rep.say("Logged in (${clock.step()}).", Level.INFO)
-            val pr = probe(ssh)
+            val pr = probe(ssh, allowClean = true)
             val lay = pr.layout
             if (lay.nbtApps) throw IOException(NBTAPPS_NOTE)
-            rep.say("NBT-AAD folder: ${lay.aa}", Level.INFO)
+            rep.say("NBT-AAD folder: ${lay.aa}" + if (lay.fresh) " (not there yet: it will be made)" else "", Level.INFO)
             // The NbtAad folder is gone after an uninstall (or on a clean head unit): a full install makes it again in the
             // Plugins folder, which stays. Part of a plugin cannot make a folder, and without a Plugins folder there is no place.
             val pl: String? = if (plugin.isEmpty()) lay.plugin else {
@@ -574,7 +608,7 @@ object HeadUnit {
             // Everything is uploaded and checked first; nothing on the head unit changes until all of it is there.
             try {
                 val prep = ssh.exec(
-                    RemoteScripts.prepare(lay.aa, pl, daemon != null, plugin.isNotEmpty(), keepOld = !pkg.fullPlugin),
+                    RemoteScripts.prepare(lay.aa, pl, daemon != null, plugin.isNotEmpty(), keepOld = !pkg.fullPlugin, makeAa = lay.fresh),
                     timeoutMs = 90_000,
                 )
                 if (prep.exit != 0) throw stepFailure("Preparing the head unit", prep.exit, prep.err)

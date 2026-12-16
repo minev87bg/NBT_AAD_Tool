@@ -642,6 +642,10 @@ private fun UnitBody(inst: InstallController, u: UnitStatus, onChange: () -> Uni
             fontFamily = if (logged != null) FontFamily.Monospace else FontFamily.Default,
             color = if (logged != null) MaterialTheme.colorScheme.onSurface else soft,
         )
+    } else if (!u.hasDaemon && u.fresh) {
+        // a clean head unit: nothing is wrong, there is just nothing installed yet
+        Text("Android Auto is not installed yet.", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text("The folder ${u.aaDir} is not on the head unit yet: an install makes it.", fontSize = 12.sp, color = soft)
     } else if (!u.hasDaemon) {
         Text("nbt-aad was not found in ${u.aaDir}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Red)
     } else {
@@ -723,6 +727,10 @@ private fun UnitBody(inst: InstallController, u: UnitStatus, onChange: () -> Uni
 @Composable
 private fun SettingsRow(inst: InstallController, u: UnitStatus, onChange: () -> Unit) {
     val soft = MaterialTheme.colorScheme.onSurfaceVariant
+    if (u.fresh) {
+        Text("Settings come after the install: nbt-aad.env lives in the folder it makes.", fontSize = 12.sp, color = soft)
+        return
+    }
     if (u.envMissing) {
         OutlinedButton(
             onClick = onChange,
