@@ -45,8 +45,11 @@ object PsdzFolderScan {
 
         val byName = HashMap<String, ByteArray>()
         var archivesScanned = 0
+        // a PSdZData tree can hold several sec_security.lic (old copies, other formats): the XML-wrapped one with a pid is the one that works
+        val lics = ArrayList<ByteArray>()
 
         fun consider(leaf: String, bytes: ByteArray) {
+            if (leaf == "sec_security.lic") lics += bytes
             if (leaf in WANTED && leaf !in byName) byName[leaf] = bytes
             if ((leaf.endsWith(".zip") || leaf.endsWith(".jar")) && bytes.size <= MAX_ARCHIVE_BYTES) {
                 archivesScanned++
@@ -71,7 +74,7 @@ object PsdzFolderScan {
         walk(root)
 
         val missing = mutableListOf<String>()
-        val lic = byName["sec_security.lic"] ?: run { missing.add("sec_security.lic"); null }
+        val lic = (lics.firstOrNull { PsdzKeyRecovery.parseLic(it).first != null } ?: byName["sec_security.lic"]) ?: run { missing.add("sec_security.lic"); null }
         val keyref = byName["sec_keyreference.xml"] ?: run { missing.add("sec_keyreference.xml"); null }
         val ncd = byName["sec_ncdkeys.xml"]
         val l3 = byName["sec_auth_l3.xml"]
