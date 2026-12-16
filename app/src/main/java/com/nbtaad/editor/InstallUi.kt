@@ -900,7 +900,7 @@ private fun PackageCard(inst: InstallController, v: PackageView) {
             Text(verdict, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = verdictColor)
             pkg.version?.let { Text("Version inside the daemon: $it", fontSize = 12.sp) }
             Spacer(Modifier.height(6.dp))
-            for (n in Names.ALL) {
+            for (n in listOf(Names.DAEMON, Names.KOMBI) + Names.PLUGIN) {
                 val p = pkg.payloads[n]
                 Row(Modifier.padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
                     StatusDot(if (p != null) InstallGreen else Color.Gray)
