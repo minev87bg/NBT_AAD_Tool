@@ -244,7 +244,8 @@ object PsdzKeyRecovery {
             val doc = parseXml(licBytes)
             val root = doc.documentElement
             val pid = root.getAttribute("pid").ifEmpty { null }
-            val inner = (root.textContent ?: "").trim()
+            // the base64 in the file is wrapped over many lines: the basic decoder refuses line breaks
+            val inner = (root.textContent ?: "").replace(Regex("\\s+"), "")
             pid to java.util.Base64.getDecoder().decode(inner)
         } catch (e: Exception) {
             null to licBytes
