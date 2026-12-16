@@ -1,5 +1,6 @@
 package com.nbtaad.editor.install
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -15,6 +16,13 @@ import java.io.File
  */
 class CleanHeadUnitTest {
     private val parent = "/opt/hmi/ID5/data/ro/Plugins"
+
+    // the scripts are shown with the car's short PATH by other tests: what these tests change is put back
+    @After
+    fun restorePath() {
+        RemoteScripts.pathFix = RemoteScripts.PATH_FIX
+    }
+
     private fun out(vararg lines: String) = lines.joinToString("\n") + "\n"
 
     @Test
