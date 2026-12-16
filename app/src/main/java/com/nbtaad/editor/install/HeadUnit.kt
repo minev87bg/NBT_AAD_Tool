@@ -93,8 +93,11 @@ object HeadUnit {
     internal fun freshLayoutOf(out: String): Layout? {
         val loc = RemoteScripts.parseLocated(out)
         if (loc.aa != null || loc.nbtApp != null) return null
-        val parent = loc.pluginsParent?.trimEnd('/') ?: return null
-        val root = parent.removeSuffix(RemoteScripts.PLUGINS_PARENT)
+        // the Plugins folder, or (a clean unit has none) iDrive's data folder, where the install makes it
+        val parent = loc.pluginsParent?.trimEnd('/')
+            ?: loc.roDir?.trimEnd('/')?.let { "$it/Plugins" } ?: return null
+        val suffix = if (loc.pluginsParent != null) RemoteScripts.PLUGINS_PARENT else RemoteScripts.PLUGINS_PARENT
+        val root = parent.removeSuffix(suffix)
         if (root == parent) return null // not named as expected: no guessing where /opt is
         return Layout("${root}opt/aa", loc.plugin, daemonHere = false, pluginsParent = parent, fresh = true)
     }
@@ -614,7 +617,7 @@ object HeadUnit {
             // Everything is uploaded and checked first; nothing on the head unit changes until all of it is there.
             try {
                 val prep = ssh.exec(
-                    RemoteScripts.prepare(lay.aa, pl, daemon != null, plugin.isNotEmpty(), keepOld = !pkg.fullPlugin, makeAa = lay.fresh),
+                    RemoteScripts.prepare(lay.aa, pl, daemon != null, plugin.isNotEmpty(), keepOld = !pkg.fullPlugin, makeAa = lay.fresh, makeParent = if (lay.fresh) lay.pluginsParent else null),
                     timeoutMs = 90_000,
                 )
                 if (prep.exit != 0) throw stepFailure("Preparing the head unit", prep.exit, prep.err)

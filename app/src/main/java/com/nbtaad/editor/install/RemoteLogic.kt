@@ -98,6 +98,9 @@ object RemoteScripts {
     /** The folder iDrive loads its plugins from. It stays when the NbtAad folder in it is gone (after an uninstall). */
     const val PLUGINS_PARENT = "opt/hmi/ID5/data/ro/Plugins"
 
+    /** iDrive's read-only data folder: the Plugins folder is made in it, and a clean head unit has it without one. */
+    const val RO_DIR = "opt/hmi/ID5/data/ro"
+
     /**
      * The id of Sq00ky's package for NBTApps (Tom Pryor's app store for the head unit). NBTApps keeps the daemon in
      * /var/opt/nbtapp/apps/<id> and its nbt-aad.env in /var/opt/nbtapp/data/<id>, not in /opt/aa; the plugin goes to the
@@ -133,6 +136,7 @@ object RemoteScripts {
           if [ -e "¤p/opt/aa/nbt-aad" ]; then echo "AD ¤p/opt/aa"; loc_ad=1; fi
           if [ -d "¤p/$PLUGIN_SUBPATH" ]; then echo "PL ¤p/$PLUGIN_SUBPATH"; fi
           if [ -d "¤p/$PLUGINS_PARENT" ]; then echo "PP ¤p/$PLUGINS_PARENT"; fi
+          if [ -d "¤p/$RO_DIR" ]; then echo "RO ¤p/$RO_DIR"; fi
           if [ -d "¤p/var/opt/aa" ]; then echo "VA ¤p/var/opt/aa"; fi
           if [ -d "¤p/var/opt/nbtapp/apps/$NBTAPPS_ID" ]; then echo "NA ¤p/var/opt/nbtapp/apps/$NBTAPPS_ID"; loc_na=1; fi
           if [ -d "¤p/var/opt/nbtapp/data/$NBTAPPS_ID" ]; then echo "ND ¤p/var/opt/nbtapp/data/$NBTAPPS_ID"; fi
@@ -435,11 +439,13 @@ object RemoteScripts {
         val viaHop: Boolean = false,
         /** The Plugins folder of the prefix that has [aa], when it is there: the NbtAad folder can be made in it even when it is gone. */
         val pluginsParent: String? = null,
+        /** iDrive's data folder (…/ID5/data/ro) of the first prefix that has it; where a missing Plugins folder is made. */
+        val roDir: String? = null,
     )
 
     /** Everything [locate] printed, as [Located]; each of the four is the first one found, a plugin folder next to the program first. */
     fun parseLocated(out: String): Located {
-        class Row { var aa: String? = null; var ad: String? = null; var pl: String? = null; var pp: String? = null; var na: String? = null; var nd: String? = null; var va: String? = null }
+        class Row { var aa: String? = null; var ad: String? = null; var pl: String? = null; var pp: String? = null; var ro: String? = null; var na: String? = null; var nd: String? = null; var va: String? = null }
         val rows = ArrayList<Row>()
         for (raw in out.lines()) {
             val line = raw.trim()
@@ -448,6 +454,7 @@ object RemoteScripts {
                 line.startsWith("AA ") -> rows.lastOrNull()?.aa = line.substring(3).trim()
                 line.startsWith("PL ") -> rows.lastOrNull()?.pl = line.substring(3).trim()
                 line.startsWith("PP ") -> rows.lastOrNull()?.pp = line.substring(3).trim()
+                line.startsWith("RO ") -> rows.lastOrNull()?.ro = line.substring(3).trim()
                 line.startsWith("AD ") -> rows.lastOrNull()?.ad = line.substring(3).trim()
                 // the first one of a prefix wins: the package this app knows is printed before the others
                 line.startsWith("NA ") -> rows.lastOrNull()?.let { if (it.na == null) it.na = line.substring(3).trim() }
@@ -463,10 +470,11 @@ object RemoteScripts {
         val hop = parseHop(out)
         // the Plugins folder next to the program folder (same prefix) first, any other one after it
         val pp = rows.firstOrNull { it.aa == aa && it.pp != null }?.pp ?: rows.firstNotNullOfOrNull { it.pp }
+        val ro = rows.firstNotNullOfOrNull { it.ro }
         if (na == null && hop != null) {
-            return Located(aa, pl, hop.first, hop.second, rows.firstNotNullOfOrNull { it.va }, daemonHere, viaHop = true, pluginsParent = pp)
+            return Located(aa, pl, hop.first, hop.second, rows.firstNotNullOfOrNull { it.va }, daemonHere, viaHop = true, pluginsParent = pp, roDir = ro)
         }
-        return Located(aa, pl, na?.na, na?.nd ?: rows.firstNotNullOfOrNull { it.nd }, rows.firstNotNullOfOrNull { it.va }, daemonHere, pluginsParent = pp)
+        return Located(aa, pl, na?.na, na?.nd ?: rows.firstNotNullOfOrNull { it.nd }, rows.firstNotNullOfOrNull { it.va }, daemonHere, pluginsParent = pp, roDir = ro)
     }
 
     /** `HOP ok` was printed: hu-omap answered the question that [hopPart] sent it. */
@@ -572,10 +580,12 @@ object RemoteScripts {
      * an existing file keeps it, so the new daemon is executable without `chmod`, which the head unit's SSH login does
      * not have. For the plugin it is a folder, filled with the current files first when only some of them are replaced.
      */
-    fun prepare(aa: String, pl: String?, daemon: Boolean, plugin: Boolean, keepOld: Boolean, makeAa: Boolean = false): String = sh(
+    fun prepare(aa: String, pl: String?, daemon: Boolean, plugin: Boolean, keepOld: Boolean, makeAa: Boolean = false, makeParent: String? = null): String = sh(
         REMOUNT_PART + "\n" +
             // a clean head unit has no /opt/aa yet: made once the partition is writable (its parent, /opt, is always there)
             (if (makeAa) "if [ ! -d @AA@ ]; then mkdir @AA@ || exit 52; fi\n" else "") +
+            // a clean unit has no Plugins folder either: iDrive's data folder is there, the folder in it is made
+            (if (makeParent != null && plugin) "if [ ! -d @PP@ ]; then mkdir @PP@ || exit 53; fi\n" else "") +
             "cd @AA@ || exit 51\n" +
             "rm -rf nbt-aad.new NbtAad.new\n" +
             (if (daemon) STAGE_DAEMON_PART + "\n" else "") +
@@ -583,7 +593,7 @@ object RemoteScripts {
             (if (plugin && keepOld && pl != null) "if [ -d @PL@ ]; then cp @PL@/* NbtAad.new/ || exit 43; fi\n" else "") +
             "exit 0",
         aa, pl ?: "",
-    )
+    ).replace("@PP@", makeParent ?: "")
 
     /**
      * What an uninstall of a hand install does, and with [apply] false only says (it changes nothing): the plugin folder is
@@ -1002,6 +1012,7 @@ object RemoteScripts {
     fun exitMeaning(code: Int): String = when (code) {
         11, 21, 31, 36, 41, 51 -> "the NBT-AAD folder could not be entered"
         52 -> "the NBT-AAD folder (/opt/aa) could not be made"
+        53 -> "the Plugins folder could not be made"
         12 -> "the old daemon could not be renamed"
         13 -> "the new daemon could not be moved into place (the old one was put back)"
         14 -> "the new daemon is not executable and the head unit's SSH login has no way to make it so"

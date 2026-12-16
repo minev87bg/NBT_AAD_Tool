@@ -40,6 +40,34 @@ class CleanHeadUnitTest {
     }
 
     @Test
+    fun aUnitWithoutAPluginsFolderButWithIDrivesDataFolderIsClean() {
+        // the car's log: /opt/hmi/ID5/data/ro is there (PluginsCoded, hmiplugins), Plugins is not
+        val lay = HeadUnit.freshLayoutOf(out("P ", "RO /opt/hmi/ID5/data/ro", "P /net/hu-omap/fs/sda0"))!!
+        assertTrue(lay.fresh)
+        assertEquals("/opt/aa", lay.aa)
+        assertEquals("$parent/NbtAad", lay.pluginTarget)
+    }
+
+    @Test
+    fun prepareMakesThePluginsFolderOfACleanUnit() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val root = File.createTempFile("nbt-aad-clean-pp", "").also { it.delete() }
+        try {
+            File(root, "opt/hmi/ID5/data/ro").mkdirs()
+            val pp = File(root, "opt/hmi/ID5/data/ro/Plugins")
+            RemoteScripts.pathFix = ""
+            val script = RemoteScripts.prepare(File(root, "opt/aa").path, File(pp, "NbtAad").path, daemon = false, plugin = true, keepOld = false, makeAa = true, makeParent = pp.path)
+            val p = ProcessBuilder("/bin/sh", "-c", script).redirectErrorStream(true).start()
+            p.inputStream.readBytes()
+            assertEquals(0, p.waitFor())
+            assertTrue(pp.isDirectory)
+            assertTrue(File(root, "opt/aa/NbtAad.new").isDirectory)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun theFolderIsMadeNextToThePluginsFolderThatWasFound() {
         val p = "/net/hu-omap/fs/sda0$parent"
         val lay = HeadUnit.freshLayoutOf(out("P ", "P /net/hu-omap/fs/sda0", "PP $p"))!!
