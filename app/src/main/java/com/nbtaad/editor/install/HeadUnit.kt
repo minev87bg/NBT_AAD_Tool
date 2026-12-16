@@ -133,9 +133,10 @@ object HeadUnit {
         ssh.exec(
             "echo '/opt:'; ls /opt 2>&1; echo '/net:'; ls /net 2>&1; " +
                 "echo 'hu-omap opt:'; ls /net/hu-omap/fs/sda0/opt 2>&1; " +
+                "echo 'hmi:'; ls /opt/hmi /opt/hmi/ID5 /opt/hmi/ID5/data /opt/hmi/ID5/data/ro /opt/hmi/ID5/data/ro/Plugins 2>&1; " +
                 "echo 'nbtapp:'; ls /var/opt/nbtapp /var/opt/nbtapp/apps /var/opt/nbtapp/data 2>&1; " +
                 "echo 'hu-omap nbtapp:'; ls /net/hu-omap/var/opt/nbtapp /net/hu-omap/var/opt/nbtapp/apps 2>&1"
-        ).text.trim().take(900)
+        ).text.trim().take(2500)
 
     /** Android Auto is on the head unit, but not where this app puts it (/opt/aa) or where NBTApps does. */
     class UnfamiliarLayout(val found: RemoteScripts.ForeignInstall) : IOException(unfamiliarNote(found))
