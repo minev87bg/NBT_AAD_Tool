@@ -14,6 +14,8 @@ import kotlin.math.roundToInt
  */
 object Names {
     const val DAEMON = "nbt-aad"
+    /** Sq00ky's second program since v1.9.131 (instrument cluster and HUD map): next to nbt-aad, also executable. Not counted in [ALL], so builds without it are still complete. */
+    const val KOMBI = "kombi-player"
     const val CONTAINER = "Releases.zip"
     val PLUGIN = listOf("libNbtAad.so", "NbtAad.manifest", "NbtAad.xml", "NbtAad_ALL_Texts.zip", "NbtAad_ALL_Images.zip")
 
@@ -30,7 +32,7 @@ object Names {
     /** The project's own spelling of a file name, or null when the file is not one of a build's files. */
     fun canonical(raw: String): String? {
         val n = clean(raw)
-        return ALL.firstOrNull { it.equals(n, ignoreCase = true) }
+        return (ALL + KOMBI).firstOrNull { it.equals(n, ignoreCase = true) }
     }
 
     fun isContainer(raw: String): Boolean = clean(raw).equals(CONTAINER, ignoreCase = true)
@@ -78,7 +80,7 @@ object Inspector {
             add(st, f.name, f.bytes, depth = 0, from = f.name, rank = 0)
         }
         val payloads = LinkedHashMap<String, Payload>()
-        for (n in Names.ALL) st.found[n]?.let { payloads[n] = it.payload }
+        for (n in Names.ALL + Names.KOMBI) st.found[n]?.let { payloads[n] = it.payload }
         return Inspection(payloads, st.notes, st.refused)
     }
 
@@ -214,6 +216,7 @@ class BuildPackage(val inspection: Inspection) {
     val percent: Int = (score * 100).roundToInt()
 
     val hasDaemon: Boolean = Names.DAEMON in inspection.payloads
+    val hasKombi: Boolean = Names.KOMBI in inspection.payloads
     val pluginFiles: List<String> = found.filter { Names.isPlugin(it) }
 
     val kind: Kind = when {
@@ -244,7 +247,7 @@ class BuildPackage(val inspection: Inspection) {
                 continue
             }
             when (n) {
-                Names.DAEMON -> {
+                Names.DAEMON, Names.KOMBI -> {
                     val e = Elf.parse(b)
                     when {
                         e == null -> bad += "$n is not a program: it does not start like an ELF file."

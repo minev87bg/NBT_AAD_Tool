@@ -540,8 +540,9 @@ object HeadUnit {
      */
     private fun checkUpload(
         ssh: SshSession, lay: Layout, daemon: Payload?, plugin: List<Payload>, rep: Reporter, clock: Clock,
+        kombi: Payload? = null,
     ) {
-        val r = ssh.exec(RemoteScripts.check(lay.aa, daemon != null, plugin.map { it.name }), timeoutMs = 60_000)
+        val r = ssh.exec(RemoteScripts.check(lay.aa, daemon != null, plugin.map { it.name }, kombi != null), timeoutMs = 60_000)
         if (r.exit != 0) throw IOException("Checking the uploaded files failed: ${RemoteScripts.exitMeaning(r.exit)}.")
         val c = RemoteScripts.parseCheck(r.text)
         if (daemon != null) {
@@ -555,8 +556,21 @@ object HeadUnit {
                 else -> throw IOException("The head unit did not say whether the new nbt-aad can be run. Nothing was replaced.")
             }
         }
+        if (kombi != null) {
+            when (c.execKombi) {
+                0 -> {}
+                14 -> throw IOException(
+                    "The new kombi-player is uploaded but cannot be made executable on the head unit. Nothing was replaced."
+                )
+                15 -> throw IOException("The uploaded kombi-player is not on the head unit. Nothing was replaced.")
+                else -> throw IOException("The head unit did not say whether the new kombi-player can be run. Nothing was replaced.")
+            }
+        }
         var readBacks = 0
-        val items = listOfNotNull(daemon?.let { Triple("nbt-aad.new", "${lay.aa}/nbt-aad.new", it) }) +
+        val items = listOfNotNull(
+            daemon?.let { Triple("nbt-aad.new", "${lay.aa}/nbt-aad.new", it) },
+            kombi?.let { Triple("kombi-player.new", "${lay.aa}/kombi-player.new", it) },
+        ) +
             plugin.map { Triple(it.name, "${lay.aa}/NbtAad.new/${it.name}", it) }
         for ((listedName, path, p) in items) {
             if (c.sizeIs(listedName, p.size.toLong())) continue
@@ -564,7 +578,7 @@ object HeadUnit {
             readBack(ssh, path, p)
         }
         rep.say(
-            (if (daemon != null) "nbt-aad can be run. " else "") +
+            (if (daemon != null) "nbt-aad can be run. " else "") + (if (kombi != null) "kombi-player can be run. " else "") +
                 (if (readBacks == 0) "All files arrived complete" else "All files arrived complete ($readBacks read back)") +
                 " (${clock.step()}).",
             Level.OK,
@@ -582,8 +596,9 @@ object HeadUnit {
     fun install(host: String, pkg: BuildPackage, rep: Reporter): Outcome {
         if (!pkg.installable) throw IOException("These files cannot be installed: ${pkg.problems.firstOrNull() ?: "nothing to install"}")
         val daemon = pkg.payloads[Names.DAEMON]
+        val kombi = pkg.payloads[Names.KOMBI]
         val plugin = pkg.pluginFiles.map { pkg.payloads.getValue(it) }
-        val total = (daemon?.size ?: 0).toLong() + plugin.sumOf { it.size.toLong() }
+        val total = (daemon?.size ?: 0).toLong() + (kombi?.size ?: 0).toLong() + plugin.sumOf { it.size.toLong() }
         val clock = Clock()
 
         rep.say("Logging in to $host…", Level.INFO)
@@ -617,7 +632,7 @@ object HeadUnit {
             // Everything is uploaded and checked first; nothing on the head unit changes until all of it is there.
             try {
                 val prep = ssh.exec(
-                    RemoteScripts.prepare(lay.aa, pl, daemon != null, plugin.isNotEmpty(), keepOld = !pkg.fullPlugin, makeAa = lay.fresh, makeParent = if (lay.fresh) lay.pluginsParent else null),
+                    RemoteScripts.prepare(lay.aa, pl, daemon != null, plugin.isNotEmpty(), keepOld = !pkg.fullPlugin, makeAa = lay.fresh, makeParent = if (lay.fresh) lay.pluginsParent else null, kombi = kombi != null),
                     timeoutMs = 90_000,
                 )
                 if (prep.exit != 0) throw stepFailure("Preparing the head unit", prep.exit, prep.err)
@@ -631,11 +646,15 @@ object HeadUnit {
                     upload(ssh, "${lay.aa}/nbt-aad.new", daemon, done, total, rep, clock)
                     done += daemon.size
                 }
+                if (kombi != null) {
+                    upload(ssh, "${lay.aa}/kombi-player.new", kombi, done, total, rep, clock)
+                    done += kombi.size
+                }
                 for (p in plugin) {
                     upload(ssh, "${lay.aa}/NbtAad.new/${p.name}", p, done, total, rep, clock)
                     done += p.size
                 }
-                checkUpload(ssh, lay, daemon, plugin, rep, clock)
+                checkUpload(ssh, lay, daemon, plugin, rep, clock, kombi)
             } catch (e: Exception) {
                 runCatching { ssh.exec(RemoteScripts.cleanStaging(lay.aa)) }
                 throw e
@@ -644,25 +663,32 @@ object HeadUnit {
             // the replacing and the look at the result are one command
             val ops = listOfNotNull(
                 if (daemon != null) RemoteScripts.Op.SWAP_DAEMON else null,
+                if (kombi != null) RemoteScripts.Op.SWAP_KOMBI else null,
                 if (plugin.isNotEmpty()) RemoteScripts.Op.SWAP_PLUGIN else null,
             )
             val r = ssh.exec(RemoteScripts.apply(lay.aa, pl, ops, remount = false), timeoutMs = 120_000)
             val (daemonDone, pluginDone) = RemoteScripts.parseDone(r.text)
-            if (daemonDone) rep.swapped("daemon")
+            val kombiDone = RemoteScripts.kombiDone(r.text)
+            if (daemonDone || kombiDone) rep.swapped("daemon")
             if (pluginDone) rep.swapped("plugin")
             if (r.exit != 0) {
                 runCatching { ssh.exec(RemoteScripts.cleanStaging(lay.aa)) }
-                val e = stepFailure(if (daemonDone || daemon == null) "Replacing the plugin" else "Replacing nbt-aad", r.exit, r.err)
-                if (daemonDone) {
+                val what = when {
+                    daemon != null && !daemonDone -> "Replacing nbt-aad"
+                    kombi != null && !kombiDone -> "Replacing kombi-player"
+                    else -> "Replacing the plugin"
+                }
+                val e = stepFailure(what, r.exit, r.err)
+                if (daemonDone || kombiDone) {
                     throw IOException(
-                        "${e.message} The new nbt-aad is already in place, the old plugin is still there. " +
+                        "${e.message} The new nbt-aad is already in place, the rest is as it was. " +
                             "Use \"Go back to the previous version\" (daemon only) to undo it, or install again."
                     )
                 }
                 throw e
             }
             rep.say(
-                "Replaced " + listOfNotNull(if (daemonDone) "nbt-aad" else null, if (pluginDone) "the plugin" else null)
+                "Replaced " + listOfNotNull(if (daemonDone) "nbt-aad" else null, if (kombiDone) "kombi-player" else null, if (pluginDone) "the plugin" else null)
                     .joinToString(" and ") + ": the old files are kept as .old (${clock.step()}).",
                 Level.OK,
             )
@@ -677,6 +703,15 @@ object HeadUnit {
                     !f.executable -> problems += "nbt-aad is not executable after the install."
                     f.size >= 0 && f.size != daemon.size.toLong() ->
                         problems += "nbt-aad on the head unit has ${f.size} bytes, expected ${daemon.size}."
+                }
+            }
+            if (kombi != null) {
+                val f = st.files[Names.KOMBI]
+                when {
+                    f == null -> problems += "kombi-player is not in the folder after the install."
+                    !f.executable -> problems += "kombi-player is not executable after the install."
+                    f.size >= 0 && f.size != kombi.size.toLong() ->
+                        problems += "kombi-player on the head unit has ${f.size} bytes, expected ${kombi.size}."
                 }
             }
             for (p in plugin) {
@@ -827,31 +862,35 @@ object HeadUnit {
             if (lay.nbtApps) throw IOException(NBTAPPS_NOTE)
             val before = readStatus(ssh, lay)
             val doDaemon = daemon && before.hasPreviousDaemon
+            val doKombi = daemon && before.hasPreviousKombi
             val doPlugin = plugin && before.hasOldPlugin && lay.plugin != null
-            if (!doDaemon && !doPlugin) {
+            if (!doDaemon && !doKombi && !doPlugin) {
                 throw IOException(
-                    "There is nothing to swap back for what you chose (no nbt-aad.old or NbtAad.old in ${lay.aa})."
+                    "There is nothing to swap back for what you chose (no nbt-aad.old, kombi-player.old or NbtAad.old in ${lay.aa})."
                 )
             }
             stopDaemon(ssh, rep, pr.scan)
             clock.step()
             val ops = listOfNotNull(
                 if (doDaemon) RemoteScripts.Op.REVERT_DAEMON else null,
+                if (doKombi) RemoteScripts.Op.REVERT_KOMBI else null,
                 if (doPlugin) RemoteScripts.Op.REVERT_PLUGIN else null,
             )
             val r = ssh.exec(RemoteScripts.apply(lay.aa, lay.plugin, ops, remount = true), timeoutMs = 120_000)
             val (d, p) = RemoteScripts.parseDone(r.text)
-            if (d) rep.swapped("daemon")
+            val k = RemoteScripts.kombiDone(r.text)
+            if (d || k) rep.swapped("daemon")
             if (p) rep.swapped("plugin")
-            if (r.exit != 0) throw stepFailure(if (d || !doDaemon) "Going back to the previous plugin" else "Going back to the previous nbt-aad", r.exit, r.err)
+            if (r.exit != 0) throw stepFailure(if (!doDaemon && !doKombi || d && (!doKombi || k)) "Going back to the previous plugin" else if (doDaemon && !d) "Going back to the previous nbt-aad" else "Going back to the previous kombi-player", r.exit, r.err)
             if (d) rep.say("nbt-aad is swapped with nbt-aad.old.", Level.OK)
+            if (k) rep.say("kombi-player is swapped with kombi-player.old.", Level.OK)
             if (p) rep.say("The plugin folder is swapped with NbtAad.old.", Level.OK)
             val after = RemoteScripts.parseStatus(lay.aa, lay.plugin, r.text)
-            if (d && after.daemonBroken) {
+            if ((d || k) && after.daemonBroken) {
                 rep.say("The nbt-aad that is in place now is not executable. Swap it again or install a release.", Level.WARN)
             }
             rep.say("Done in ${clock.total()}.", Level.INFO)
-            Outcome(d, p, after.version, emptyList())
+            Outcome(d || k, p, after.version, emptyList())
         }
     }
 }

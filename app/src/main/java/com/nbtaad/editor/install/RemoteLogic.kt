@@ -46,7 +46,10 @@ class UnitStatus(
 ) {
     val hasDaemon: Boolean get() = Names.DAEMON in files
     val hasPreviousDaemon: Boolean get() = "nbt-aad.old" in files
-    val hasPrevious: Boolean get() = hasPreviousDaemon || hasOldPlugin
+    /** Sq00ky's second program (the instrument cluster and HUD map), there from his v1.9.131 on. */
+    val hasKombi: Boolean get() = Names.KOMBI in files
+    val hasPreviousKombi: Boolean get() = "kombi-player.old" in files
+    val hasPrevious: Boolean get() = hasPreviousDaemon || hasPreviousKombi || hasOldPlugin
 
     /** An nbt-aad that the head unit cannot run (for example after an install that stopped halfway). */
     val daemonBroken: Boolean get() = files[Names.DAEMON]?.let { !it.executable } ?: false
@@ -221,7 +224,7 @@ object RemoteScripts {
     """.trimIndent()
 
     private fun statusPart(hasPlugin: Boolean): String = """
-        for f in nbt-aad nbt-aad.old nbt-aad.new; do
+        for f in nbt-aad nbt-aad.old nbt-aad.new kombi-player kombi-player.old kombi-player.new; do
           if [ -f @AA@/¤f ]; then
             if [ -x @AA@/¤f ]; then m=x; else m=-; fi
             echo "F ¤f ¤m ¤(wc -c < @AA@/¤f 2>/dev/null)"
@@ -275,6 +278,9 @@ object RemoteScripts {
         }
     """.trimIndent()
 
+    /** The same test for kombi-player.new (Sq00ky's second program, which must also be executable). */
+    private val MAKE_EXEC_KOMBI_FN = MAKE_EXEC_FN.replace("make_exec", "make_exec_kombi").replace("nbt-aad", "kombi-player")
+
     /**
      * Daemon: the running file is never overwritten. The new file waits as nbt-aad.new (and must be executable), the
      * old one is renamed to nbt-aad.old, then the new one takes its name; when that last step fails the old one is put
@@ -302,6 +308,9 @@ object RemoteScripts {
           return 13
         }
     """.trimIndent()
+
+    /** kombi-player is swapped exactly like the daemon: the old one is kept as kombi-player.old. */
+    private val SWAP_KOMBI_FN = SWAP_DAEMON_FN.replace("swap_daemon", "swap_kombi").replace("nbt-aad", "kombi-player")
 
     /**
      * Plugin, as the update guide does it: the old folder moves to /opt/aa/NbtAad.old (never left inside Plugins,
@@ -344,6 +353,9 @@ object RemoteScripts {
           return 0
         }
     """.trimIndent()
+
+    /** The same swap for kombi-player and kombi-player.old (nothing to do when there is no old one). */
+    private val REVERT_KOMBI_FN = REVERT_DAEMON_FN.replace("revert_daemon", "revert_kombi").replace("nbt-aad", "kombi-player")
 
     /** The same swap for the plugin folder and /opt/aa/NbtAad.old. */
     private val REVERT_PLUGIN_FN = """
@@ -580,15 +592,16 @@ object RemoteScripts {
      * an existing file keeps it, so the new daemon is executable without `chmod`, which the head unit's SSH login does
      * not have. For the plugin it is a folder, filled with the current files first when only some of them are replaced.
      */
-    fun prepare(aa: String, pl: String?, daemon: Boolean, plugin: Boolean, keepOld: Boolean, makeAa: Boolean = false, makeParent: String? = null): String = sh(
+    fun prepare(aa: String, pl: String?, daemon: Boolean, plugin: Boolean, keepOld: Boolean, makeAa: Boolean = false, makeParent: String? = null, kombi: Boolean = false): String = sh(
         REMOUNT_PART + "\n" +
             // a clean head unit has no /opt/aa yet: made once the partition is writable (its parent, /opt, is always there)
             (if (makeAa) "if [ ! -d @AA@ ]; then mkdir @AA@ || exit 52; fi\n" else "") +
             // a clean unit has no Plugins folder either: iDrive's data folder is there, the folder in it is made
             (if (makeParent != null && plugin) "if [ ! -d @PP@ ]; then mkdir @PP@ || exit 53; fi\n" else "") +
             "cd @AA@ || exit 51\n" +
-            "rm -rf nbt-aad.new NbtAad.new\n" +
+            "rm -rf nbt-aad.new kombi-player.new NbtAad.new\n" +
             (if (daemon) STAGE_DAEMON_PART + "\n" else "") +
+            (if (kombi) STAGE_KOMBI_PART + "\n" else "") +
             (if (plugin) "mkdir NbtAad.new || exit 42\n" else "") +
             (if (plugin && keepOld && pl != null) "if [ -d @PL@ ]; then cp @PL@/* NbtAad.new/ || exit 43; fi\n" else "") +
             "exit 0",
@@ -644,7 +657,7 @@ object RemoteScripts {
                 n=¤{f##*/}
                 case ¤n in
                   NbtAad.old) ;;
-                  nbt-aad|nbt-aad.old|nbt-aad.new|nbt-aad.broken|nbt-aad.swap|pf_aa|NbtAad.new@EXTRA@)
+                  nbt-aad|nbt-aad.old|nbt-aad.new|nbt-aad.broken|nbt-aad.swap|kombi-player|kombi-player.old|kombi-player.new|kombi-player.broken|kombi-player.swap|pf_aa|NbtAad.new@EXTRA@)
                     echo "RM ¤f"
                     if [ ¤apply = 1 ]; then rm -rf ¤f; fi ;;
                   nbt-aad.env|nbt-aad.env.orig|nbt-aad.env.bak|nbt-aad.env.bak2|nbt-aad.env.bak3|nbt-aad.env.new)
@@ -793,17 +806,21 @@ object RemoteScripts {
     /** Does the output of [prepare] or [apply] say the partition could not be made writable? */
     fun remountFailed(out: String): Boolean = out.lines().any { it.trim() == "REMOUNT failed" }
 
+    private val STAGE_KOMBI_PART = STAGE_DAEMON_PART.replace("nbt-aad", "kombi-player")
+
     /**
      * The check before anything is replaced, in one command: the new daemon can be run (`EXEC 0`; 14 = it cannot), and
      * the sizes of the uploaded files as `ls -l` prints them. `ls` only speeds things up: whatever it cannot confirm
      * is read back instead, so nothing is decided by it.
      */
-    fun check(aa: String, daemon: Boolean, plugin: List<String>): String {
+    fun check(aa: String, daemon: Boolean, plugin: List<String>, kombi: Boolean = false): String {
         val files = (if (daemon) listOf("nbt-aad.new") else emptyList()) +
+            (if (kombi) listOf("kombi-player.new") else emptyList()) +
             plugin.filter { it in Names.ALL }.map { "NbtAad.new/$it" }
         return sh(
             "cd @AA@ || exit 51\n" +
                 (if (daemon) MAKE_EXEC_FN + "\nmake_exec\necho \"EXEC ¤?\"\n" else "") +
+                (if (kombi) MAKE_EXEC_KOMBI_FN + "\nmake_exec_kombi\necho \"EXEC_KOMBI ¤?\"\n" else "") +
                 (if (files.isNotEmpty()) "ls -l ${files.joinToString(" ")} 2>/dev/null\n" else "") +
                 "exit 0",
             aa,
@@ -811,36 +828,42 @@ object RemoteScripts {
     }
 
     /** What [check] found: the code of the "can it be run" test (null: not asked) and, per file name, the words of its `ls -l` line. */
-    class Checked(val exec: Int?, val listed: Map<String, List<String>>) {
+    class Checked(val exec: Int?, val listed: Map<String, List<String>>, val execKombi: Int? = null) {
         /** True when the `ls -l` line of [name] contains [size] as a word, which is how the head unit says how big it is. */
         fun sizeIs(name: String, size: Long): Boolean = listed[name]?.contains(size.toString()) == true
     }
 
     fun parseCheck(out: String): Checked {
         var exec: Int? = null
+        var execKombi: Int? = null
         val listed = LinkedHashMap<String, List<String>>()
         for (raw in out.lines()) {
             val t = raw.trim().split(Regex("\\s+"))
             when {
                 t.size == 2 && t[0] == "EXEC" -> exec = t[1].toIntOrNull()
+                t.size == 2 && t[0] == "EXEC_KOMBI" -> execKombi = t[1].toIntOrNull()
                 t.size >= 6 && t[0].length >= 10 && t[0][0] == '-' -> listed[t.last().substringAfterLast('/')] = t
             }
         }
-        return Checked(exec, listed)
+        return Checked(exec, listed, execKombi)
     }
 
     /** The steps [apply] can do. */
     enum class Op(val fn: String, val part: String) { // part: the marker printed once the step is done
         SWAP_DAEMON("swap_daemon", "daemon"),
+        SWAP_KOMBI("swap_kombi", "kombi"),
         SWAP_PLUGIN("swap_plugin", "plugin"),
         REVERT_DAEMON("revert_daemon", "daemon"),
+        REVERT_KOMBI("revert_kombi", "kombi"),
         REVERT_PLUGIN("revert_plugin", "plugin"),
     }
 
     private fun fnOf(op: Op): String = when (op) {
         Op.SWAP_DAEMON -> SWAP_DAEMON_FN
+        Op.SWAP_KOMBI -> SWAP_KOMBI_FN
         Op.SWAP_PLUGIN -> SWAP_PLUGIN_FN
         Op.REVERT_DAEMON -> REVERT_DAEMON_FN
+        Op.REVERT_KOMBI -> REVERT_KOMBI_FN
         Op.REVERT_PLUGIN -> REVERT_PLUGIN_FN
     }
 
@@ -864,14 +887,19 @@ object RemoteScripts {
         return ("DONE daemon" in lines) to ("DONE plugin" in lines)
     }
 
+    /** True when [apply] finished the kombi-player step (`DONE kombi`). */
+    fun kombiDone(out: String): Boolean = out.lines().any { it.trim() == "DONE kombi" }
+
     /** One step alone, as a script of its own (the tests try these in a scratch folder). */
     fun swapDaemon(aa: String): String = apply(aa, null, listOf(Op.SWAP_DAEMON), remount = false, withStatus = false)
     fun swapPlugin(aa: String, pl: String): String = apply(aa, pl, listOf(Op.SWAP_PLUGIN), remount = false, withStatus = false)
+    fun swapKombi(aa: String): String = apply(aa, null, listOf(Op.SWAP_KOMBI), remount = false, withStatus = false)
+    fun revertKombi(aa: String): String = apply(aa, null, listOf(Op.REVERT_KOMBI), remount = false, withStatus = false)
     fun revertDaemon(aa: String): String = apply(aa, null, listOf(Op.REVERT_DAEMON), remount = false, withStatus = false)
     fun revertPlugin(aa: String, pl: String): String = apply(aa, pl, listOf(Op.REVERT_PLUGIN), remount = false, withStatus = false)
 
     /** Removes the files an interrupted install left waiting to be moved into place (never a .swap: that may be the live one). */
-    fun cleanStaging(aa: String): String = sh("cd @AA@ 2>/dev/null && rm -rf nbt-aad.new NbtAad.new\nexit 0", aa)
+    fun cleanStaging(aa: String): String = sh("cd @AA@ 2>/dev/null && rm -rf nbt-aad.new kombi-player.new NbtAad.new\nexit 0", aa)
 
     /**
      * The daemon's log files (nbt-aad.log, nbt-aad-app.log, and the ones on a USB stick) with their sizes, in the places the
