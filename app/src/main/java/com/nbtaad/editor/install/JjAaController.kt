@@ -50,6 +50,8 @@ class JjAaController(
     private val scope: CoroutineScope,
     /** The address to install to: the head unit this app already found, when there is one. */
     private val host: () -> String?,
+    /** Optional callback to re-detect the head unit when no address is known yet. */
+    private val rescan: (suspend () -> String?)? = null,
 ) {
     // files kept on the phone (see JjShelfStore)
     private val shelfStore = JjShelfStore(ctx)
@@ -277,17 +279,22 @@ class JjAaController(
     // ---------------- the head unit ----------------
 
     /** Reads what is on the head unit now: the VERSION file and whether the two folders this package uses are
-     * there. A plain read - safe at any time, no preflight, nothing written. */
+     * there. If no manual IP is set and the head unit address is not known yet, runs [rescan] first. */
     fun readUnit() {
         if (unitBusy) return
         unitBusy = true
         unitError = false
         unit = null
         unitMessage = "Looking at the head unit…"
-        val (h, port) = effectiveHostPort
         val pw = password
         scope.launch(Dispatchers.IO) {
             try {
+                if (hostOverride.isBlank() && host() == null && rescan != null) {
+                    unitMessage = "Detecting head unit…"
+                    rescan.invoke()
+                }
+                val (h, port) = effectiveHostPort
+                unitMessage = "Reading $h…"
                 unit = JjAa.status(h, pw, port)
                 unitMessage = ""
                 AppLog.i("JjAa", "Status: installed=${unit?.looksInstalled}, version=${unit?.version}")
