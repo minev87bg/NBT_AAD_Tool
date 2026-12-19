@@ -195,7 +195,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * generation from the rest of this app, on its own screen and its own controller so the two are never mixed up.
      * See net/JjAa.kt.
      */
-    val jjAa = com.nbtaad.editor.install.JjAaController(ctx, viewModelScope, host = { detect.hu })
+    val jjAa = com.nbtaad.editor.install.JjAaController(
+        ctx,
+        viewModelScope,
+        host = { detect.hu },
+        rescan = { rescanForHost() },
+    )
 
     /** "Install Android Auto / CarPlay", the original-NBT hub's one tile. */
     fun chooseJjAa() {
@@ -481,7 +486,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var baseDoc: EnvDoc? = null
 
     /** The values as they were on the car when last read (or last saved); changes are measured against this. */
-    var orig by mutableStateOf<Map<String, String?>>(emptyMap())
+    var orig by mutableStateOf>(emptyMap())
     var confirmRead by mutableStateOf(false)
     var review by mutableStateOf<ReviewState?>(null)
 
@@ -703,6 +708,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** SSH only, no gateway: what every page besides Prepare headunit looks for (see [rescanForHost]). */
     private fun detectCarSsh(progress: (String) -> Unit): DetectResult = CarDetector.detectSsh(netHints(), progress)
+
+    /** Global "Detect HU" from the 3-dot menu: clears any manual override on NBT1, re-scans the car and refreshes
+     *  the current NBT1 status if that screen is open. */
+    fun detectCarNow() {
+        jjAa.hostOverride = ""
+        if (busy) return
+        busy = true
+        feedbackError = false
+        feedback = "Detecting head unit…"
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                NetworkBinder.bindToLocalNetwork(ctx)
+                val r = detectCar { feedback = it }
+                applyResult(r)
+                if (screen == Screen.JJ_AA) jjAa.readUnit()
+            } catch (e: Exception) {
+                AppLog.e("Detect", "Detect HU failed", e)
+                feedbackError = true
+                feedback = "Detection failed: ${friendlyError(e)}"
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     /**
      * The detection every page does for itself when it needs the head unit (see [rescanForHost], SSH only), or
