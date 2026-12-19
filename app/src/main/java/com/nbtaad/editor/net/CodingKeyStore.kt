@@ -67,7 +67,7 @@ class CodingKeyStore(ctx: Context) {
     fun hasNcdKey(): Boolean = ncdFile.exists()
     fun hasL3Key(): Boolean = true
     fun hasBothKeys(): Boolean = hasNcdKey()
-    
+
     /** Stores the owner's own `ncd_key.json` verbatim (encrypted at rest), after a sanity check that it parses. */
     fun importNcdKey(json: String) {
         val o = JSONObject(json)
@@ -84,15 +84,16 @@ class CodingKeyStore(ctx: Context) {
         write(l3File, json)
     }
 
-        fun readL3Key(): L3.Key = read(l3File)?.let { json ->
+    fun readNcdKey(): NcdSigning.Key? = read(ncdFile)?.let { json ->
+        val o = JSONObject(json)
+        val priv = if (o.has("private_exponent_hex")) o.getString("private_exponent_hex") else null
+        NcdSigning.Key(o.getString("modulus_hex"), priv, o.optInt("public_exponent", 3))
+    }
+
+    fun readL3Key(): L3.Key = read(l3File)?.let { json ->
         val o = JSONObject(json)
         L3.Key(o.getString("modulus_hex"), o.getString("private_exponent_hex"), o.optInt("public_exponent", 3))
     } ?: L3.DEFAULT_KEY
-
-    fun readL3Key(): L3.Key? = read(l3File)?.let { json ->
-        val o = JSONObject(json)
-        L3.Key(o.getString("modulus_hex"), o.getString("private_exponent_hex"), o.optInt("public_exponent", 3))
-    }
 
     /** "Forget these keys": deletes both files. The PC-side recovery can always produce them again. */
     fun clearKeys() {
