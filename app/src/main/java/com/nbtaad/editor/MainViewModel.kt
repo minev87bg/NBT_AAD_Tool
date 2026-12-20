@@ -71,7 +71,7 @@ enum class SaveStatus { RUNNING, OK, FAIL }
 enum class LineKind { INFO, OK, ERROR }
 
 /** Which head unit generation "Install Android Auto" is talking to - told apart by its bootloader id
-- (see net/PlatformCheck.kt), or picked by hand when that read doesn't succeed. */
+ * (see net/PlatformCheck.kt), or picked by hand when that read doesn't succeed. */
 enum class Platform { EVO, ORIGINAL_NBT, MGU }
 
 /** How often [MainViewModel.checkUpdate] repeats itself in the background while the app is open. */
@@ -143,8 +143,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /**
-- The live look at the head unit's SSH for the pages that need it (the tile, the menu look): it says what is wrong when
-- the packet filter blocks the phone, and keeps the page's buttons off until SSH answers.
+     * The live look at the head unit's SSH for the pages that need it (the tile, the menu look): it says what is wrong when
+     * the packet filter blocks the phone, and keeps the page's buttons off until SSH answers.
      */
     val watch = HeadUnitWatch(ctx) { detect.hu }
 
@@ -162,8 +162,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /**
-- Takes [file] to the page of the add-on it is (the tile, or the menu look) when the app can read its files; false
-- for anything else, which goes to the installer.
+     * Takes [file] to the page of the add-on it is (the tile, or the menu look) when the app can read its files; false
+     * for anything else, which goes to the installer.
      */
     private fun openTileWith(file: SourceFile, origin: String, pageUrl: String?, shelfId: String?): Boolean {
         val kit = AddOns.tileKitOf(file.name, file.bytes)
@@ -191,11 +191,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var addOnOpen by mutableStateOf<String?>(null)
 
     /**
-- "NBT Android Auto (original NBT)": JayJay3071's package for the OLDER, non-Evo NBT - a different head unit
-- generation from the rest of this app, on its own screen and its own controller so the two are never mixed up.
-- See net/JjAa.kt.
+     * "NBT Android Auto (original NBT)": JayJay3071's package for the OLDER, non-Evo NBT - a different head unit
+     * generation from the rest of this app, on its own screen and its own controller so the two are never mixed up.
+     * See net/JjAa.kt.
      */
-    val jjAa = com.nbtaad.editor.install.JjAaController(ctx, viewModelScope, host = { detect.hu })
+    val jjAa = com.nbtaad.editor.install.JjAaController(
+        ctx,
+        viewModelScope,
+        host = { detect.hu },
+        rescan = { rescanForHost() },
+    )
 
     /** "Install Android Auto / CarPlay", the original-NBT hub's one tile. */
     fun chooseJjAa() {
@@ -226,13 +231,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var platformError by mutableStateOf(false); private set
 
     /** Set the first time any platform is entered (auto-detected or picked by hand) and never cleared again this
-- process - not the same as [platform], which [switchPlatform] does reset, on purpose, so it can tell "this is
-- the app's first launch" (scan and jump straight in, as always) apart from "the person came back to this page
-- on purpose to pick again" (scan, but only light up the answer - see [suggestedPlatform] - and let them tap). */
+     * process - not the same as [platform], which [switchPlatform] does reset, on purpose, so it can tell "this is
+     * the app's first launch" (scan and jump straight in, as always) apart from "the person came back to this page
+     * on purpose to pick again" (scan, but only light up the answer - see [suggestedPlatform] - and let them tap). */
     private var everEnteredHub = false
 
     /** A finished, unrequested scan's answer, only while [everEnteredHub] - the Platform page blinks the matching
-- button for a couple of seconds and then calls [clearSuggestedPlatform], rather than being sent there itself. */
+     * button for a couple of seconds and then calls [clearSuggestedPlatform], rather than being sent there itself. */
     var suggestedPlatform by mutableStateOf<Platform?>(null); private set
 
     fun clearSuggestedPlatform() {
@@ -240,8 +245,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** CHECK PLATFORM: reads the head unit's live bootloader id over the car's gateway. Read-only, no
-- SecurityAccess - the same kind of UDS call this app already makes for the VIN and the coding
-- datagroups, over the same gateway connection jjAa's own gateway lookup already reaches. */
+     * SecurityAccess - the same kind of UDS call this app already makes for the VIN and the coding
+     * datagroups, over the same gateway connection jjAa's own gateway lookup already reaches. */
     fun checkPlatform() {
         if (platformBusy) return
         platformBusy = true
@@ -312,7 +317,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** "Switch platform": back to the platform check, whether it misread the car or a different one is
-- now connected. Nothing about the platform is remembered past this. */
+     * now connected. Nothing about the platform is remembered past this. */
     fun switchPlatform() {
         platform = null
         platformMessage = ""
@@ -322,8 +327,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-- Keeps [file] on the phone (so it is there without a car and after the app was closed) and opens the page of the
-- add-on it is; false when it is neither the tile nor the menu look.
+     * Keeps [file] on the phone (so it is there without a car and after the app was closed) and opens the page of the
+     * add-on it is; false when it is neither the tile nor the menu look.
      */
     private fun openAddOnFile(file: SourceFile, origin: String): Boolean {
         if (AddOns.tileKitOf(file.name, file.bytes) == null && AddOns.menuLookKitOf(file.name, file.bytes) == null) return false
@@ -341,10 +346,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-- A tap on an add-on's row in the list: when there is nothing new to fetch or decide (the newest copy is already
-- on the phone), this goes straight to the add-on's own page instead of by way of its GitHub page, since there is
-- nothing on that page a person needs to see again. The GitHub page is still one tap away (the row's own ⓘ) for the
-- times it is wanted: a new release to read about first, or the first time this add-on is got at all.
+     * A tap on an add-on's row in the list: when there is nothing new to fetch or decide (the newest copy is already
+     * on the phone), this goes straight to the add-on's own page instead of by way of its GitHub page, since there is
+     * nothing on that page a person needs to see again. The GitHub page is still one tap away (the row's own ⓘ) for the
+     * times it is wanted: a new release to read about first, or the first time this add-on is got at all.
      */
     fun openAddOnRow(entry: CatalogEntry) {
         if (addOns.plan(entry).doing == AddOnCatalog.Do.OPEN_SAVED) addOns.act(entry) else addOnOpen = entry.id
@@ -429,8 +434,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var detect by mutableStateOf(DetectState())
 
     /**
-- The progress of a reset that was started from a result window (install, go back, save): null while none is shown.
-- The windows clear it when they close, and the reset stops writing to it then.
+     * The progress of a reset that was started from a result window (install, go back, save): null while none is shown.
+     * The windows clear it when they close, and the reset stops writing to it then.
      */
     var resetNote by mutableStateOf<String?>(null)
 
@@ -438,7 +443,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var manualDialog by mutableStateOf(false)
 
     /** "Connection status" from the global 3-dot menu ([MoreMenu]/[ConnectionStatusDialog]): just a read-out of
-- [detect], nothing it changes - open everywhere, unlike the platform hubs' own status line. */
+     * [detect], nothing it changes - open everywhere, unlike the platform hubs' own status line. */
     var connectionStatusDialog by mutableStateOf(false)
     private var pollJob: Job? = null
 
@@ -481,7 +486,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var baseDoc: EnvDoc? = null
 
     /** The values as they were on the car when last read (or last saved); changes are measured against this. */
-    var orig by mutableStateOf<Map<String, String?>>(emptyMap())
+    var orig by mutableStateOf>(emptyMap())
     var confirmRead by mutableStateOf(false)
     var review by mutableStateOf<ReviewState?>(null)
 
@@ -526,9 +531,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var updateDialogDismissedFor by mutableStateOf<String?>(null)
 
     /**
-- A new version is ready and the person has not already closed the popup for this exact one: show it. Covers the
-- download and a failed attempt too, so the popup stays up through the whole thing instead of vanishing the moment
-- something goes wrong; a failure of the background check itself (no [updateOffer]) does not pop anything up.
+     * A new version is ready and the person has not already closed the popup for this exact one: show it. Covers the
+     * download and a failed attempt too, so the popup stays up through the whole thing instead of vanishing the moment
+     * something goes wrong; a failure of the background check itself (no [updateOffer]) does not pop anything up.
      */
     val showUpdateDialog: Boolean
         get() = updateOffer != null &&
@@ -565,10 +570,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val installMessage: String? get() = InstallEvents.message
 
     /**
-- Looks for a newer release on GitHub, including the repeat check every [UPDATE_CHECK_INTERVAL_MS]. Needs
-- internet; with none it stays quiet and does not even start (no "Checking…" flash every ten minutes while the
-- phone is plainly offline) - the settings sync line already says so elsewhere. While the popup for an offer
-- already found is up, a repeat check is skipped too: there is nothing new to learn and no reason to disturb it.
+     * Looks for a newer release on GitHub, including the repeat check every [UPDATE_CHECK_INTERVAL_MS]. Needs
+     * internet; with none it stays quiet and does not even start (no "Checking…" flash every ten minutes while the
+     * phone is plainly offline) - the settings sync line already says so elsewhere. While the popup for an offer
+     * already found is up, a repeat check is skipped too: there is nothing new to learn and no reason to disturb it.
      */
     fun checkUpdate() {
         if (updatePhase == UpdatePhase.CHECKING || updatePhase == UpdatePhase.DOWNLOADING) return
@@ -704,11 +709,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** SSH only, no gateway: what every page besides Prepare headunit looks for (see [rescanForHost]). */
     private fun detectCarSsh(progress: (String) -> Unit): DetectResult = CarDetector.detectSsh(netHints(), progress)
 
+    /** Global "Detect HU" from the 3-dot menu: clears any manual override on NBT1, re-scans the car and refreshes
+     *  the current NBT1 status if that screen is open. */
+    fun detectCarNow() {
+        jjAa.hostOverride = ""
+        if (busy) return
+        busy = true
+        feedbackError = false
+        feedback = "Detecting head unit…"
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                NetworkBinder.bindToLocalNetwork(ctx)
+                val r = detectCar { feedback = it }
+                applyResult(r)
+                if (screen == Screen.JJ_AA) jjAa.readUnit()
+            } catch (e: Exception) {
+                AppLog.e("Detect", "Detect HU failed", e)
+                feedbackError = true
+                feedback = "Detection failed: ${friendlyError(e)}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     /**
-- The detection every page does for itself when it needs the head unit (see [rescanForHost], SSH only), or
-- [checkCodings], [setManual] and [resetHeadUnit] redo it to refresh what is known (the full detection, gateway
-- included). Written so either kind of result reads correctly: a page that only looked for SSH never has a
-- gateway to show, and that is not the same as nothing being found.
+     * The detection every page does for itself when it needs the head unit (see [rescanForHost], SSH only), or
+     * [checkCodings], [setManual] and [resetHeadUnit] redo it to refresh what is known (the full detection, gateway
+     * included). Written so either kind of result reads correctly: a page that only looked for SSH never has a
+     * gateway to show, and that is not the same as nothing being found.
      */
     private fun applyResult(r: DetectResult) {
         AppLog.i("Detect", "Applied: gateway ${r.zgwIp}, VIN ${r.vin}, head unit ${r.huIp}, SSH ${r.sshOpen}, problem ${r.problem}")
@@ -739,8 +768,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-- The car answered on the phone's WiFi right now: that is the network that works with the car. Remembered for the
-- session, so CONNECT AGAIN can bring the phone back to it when Android Auto has pulled it away.
+     * The car answered on the phone's WiFi right now: that is the network that works with the car. Remembered for the
+     * session, so CONNECT AGAIN can bring the phone back to it when Android Auto has pulled it away.
      */
     private fun markCarNetwork(huIp: String) {
         val subnet = CarNetLogic.subnetOf(huIp)
@@ -881,14 +910,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-- Reset the head unit through the ZGW - the only way this app resets a head unit now. Asking the head unit's own
-- shell to restart over SSH has been retired: on a real head unit it has hung the whole system twice, with the
-- power button the only way back, so it is never tried, not even when the gateway is unreachable but SSH is open
-- (the car's own Android Auto WiFi, no gateway on it). In that situation this simply reports that there is no
-- gateway to reset through - see [canResetHeadUnit]. The car is scanned again first, so the reset goes to the
-- gateway as it is now (the addresses of an earlier scan may be old); only when the scan finds nothing, the
-- address that was known is tried. [fromWindow]: it was started from a result window, which shows the progress
-- as [resetNote] instead of the shared feedback line.
+     * Reset the head unit through the ZGW - the only way this app resets a head unit now. Asking the head unit's own
+     * shell to restart over SSH has been retired: on a real head unit it has hung the whole system twice, with the
+     * power button the only way back, so it is never tried, not even when the gateway is unreachable but SSH is open
+     * (the car's own Android Auto WiFi, no gateway on it). In that situation this simply reports that there is no
+     * gateway to reset through - see [canResetHeadUnit]. The car is scanned again first, so the reset goes to the
+     * gateway as it is now (the addresses of an earlier scan may be old); only when the scan finds nothing, the
+     * address that was known is tried. [fromWindow]: it was started from a result window, which shows the progress
+     * as [resetNote] instead of the shared feedback line.
      */
     fun resetHeadUnit(fromWindow: Boolean = false) {
         pollJob?.cancel()
@@ -985,11 +1014,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-- RESET HU in the window opened from the 3-dot menu: the same single reset as [resetHeadUnit] (through the
-- gateway only - see its doc comment for why that is the only path left), but reports each step as its own line
-- in [resetWindowLog], red dot when it did not work, so the person can see exactly what was found and sent
-- instead of only the last status line. The vehicle is scanned fresh first, so the reset is never sent to a
-- stale address.
+     * RESET HU in the window opened from the 3-dot menu: the same single reset as [resetHeadUnit] (through the
+     * gateway only - see its doc comment for why that is the only path left), but reports each step as its own line
+     * in [resetWindowLog], red dot when it did not work, so the person can see exactly what was found and sent
+     * instead of only the last status line. The vehicle is scanned fresh first, so the reset is never sent to a
+     * stale address.
      */
     fun resetHeadUnitWindow() {
         if (resetWindowBusy) return
@@ -1063,10 +1092,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     enum class CodingCheckState { UNKNOWN, PASSED, NOT_SET }
 
     /**
-- UNKNOWN covers both "never checked" and "the last check couldn't actually read every bit" (the
-- head unit answering with a UDS rejection, usually because it's still booting after a reset) - a
-- failed read is not evidence a coding is unset, so it must never render as a NOT SET verdict, and
-- both cases get the same visual weight to invite a CHECK CODINGS tap.
+     * UNKNOWN covers both "never checked" and "the last check couldn't actually read every bit" (the
+     * head unit answering with a UDS rejection, usually because it's still booting after a reset) - a
+     * failed read is not evidence a coding is unset, so it must never render as a NOT SET verdict, and
+     * both cases get the same visual weight to invite a CHECK CODINGS tap.
      */
     val codingCheckState: CodingCheckState
         get() {
@@ -1080,10 +1109,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
 
     /**
-- "Check codings": the page is reachable with no car known yet, so this detects the car first (refreshing
-- SSH/ZGW/VIN, same as any other page's own look for it), then reads the handful of individual coding bits
-- Android Auto needs straight from the head unit over that gateway. A plain read either way - no
-- SecurityAccess, no key, nothing written to the car or its Vehicle Order.
+     * "Check codings": the page is reachable with no car known yet, so this detects the car first (refreshing
+     * SSH/ZGW/VIN, same as any other page's own look for it), then reads the handful of individual coding bits
+     * Android Auto needs straight from the head unit over that gateway. A plain read either way - no
+     * SecurityAccess, no key, nothing written to the car or its Vehicle Order.
      */
     fun checkCodings() {
         if (codingChecking) return
@@ -1121,7 +1150,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var codingBusy by mutableStateOf(false)
     var codingWriteLog by mutableStateOf<List<com.nbtaad.editor.net.WriteStep>?>(null)
     /** The head unit's own DTC count at the moment the backup was read - the "before" half of the
--  before/after noted in [applyAaCoding]/[revertCoding]'s feedback. Null if it couldn't be read. */
+     *  before/after noted in [applyAaCoding]/[revertCoding]'s feedback. Null if it couldn't be read. */
     var dtcCountBeforeWrite by mutableStateOf<Int?>(null)
     /** Set when WRITE CODING is tapped, to show the confirmation dialog; cleared on either answer. */
     var confirmWriteCoding by mutableStateOf(false)
@@ -1135,15 +1164,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var securityAccessProbeLog by mutableStateOf<List<com.nbtaad.editor.net.WriteStep>?>(null)
 
     /** Armed by 5 taps within 1.7s on WRITE CODING while it has nothing pending (see [onWriteButtonMultiTap]):
--  turns it into "WRITE AGAIN", re-sending every bit CHECK CODINGS already confirms, purely to test the
--  write/clear-faults path without first having to change a real coding just to light the button up.
--  Cleared once a write is actually kicked off, so each test needs its own fresh burst of taps. */
+     *  turns it into "WRITE AGAIN", re-sending every bit CHECK CODINGS already confirms, purely to test the
+     *  write/clear-faults path without first having to change a real coding just to light the button up.
+     *  Cleared once a write is actually kicked off, so each test needs its own fresh burst of taps. */
     var forceWriteArmed by mutableStateOf(false)
     private val writeTapTimes = mutableListOf<Long>()
 
     /** Call on every tap of a disabled WRITE CODING button (an invisible overlay in PrepareUi catches these,
--  since a disabled Button normally swallows touches): counts a 1.7s burst and arms [forceWriteArmed]
--  on the 5th tap. */
+     *  since a disabled Button normally swallows touches): counts a 1.7s burst and arms [forceWriteArmed]
+     *  on the 5th tap. */
     fun onWriteButtonMultiTap() {
         val now = System.currentTimeMillis()
         writeTapTimes.add(now)
@@ -1185,11 +1214,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var recoveryFeedbackError by mutableStateOf(false)
 
     /**
-- Recovers both coding keys on the phone itself, from a folder the owner picked (their own
-- PSdZData `security/` folder, or anything containing it) - no PC, no Python. Walks the
-- folder for `sec_security.lic`/`sec_keyreference.xml`/`sec_ncdkeys.xml`/`sec_auth_l3.xml`
-- and the BMW logo resources (`resource.jar`, or the two PNGs loose), then runs the exact
-- same recovery `nbtevo.keys` does on a PC (see net/PsdzRecovery.kt).
+     * Recovers both coding keys on the phone itself, from a folder the owner picked (their own
+     * PSdZData `security/` folder, or anything containing it) - no PC, no Python. Walks the
+     * folder for `sec_security.lic`/`sec_keyreference.xml`/`sec_ncdkeys.xml`/`sec_auth_l3.xml`
+     * and the BMW logo resources (`resource.jar`, or the two PNGs loose), then runs the exact
+     * same recovery `nbtevo.keys` does on a PC (see net/PsdzRecovery.kt).
      */
     fun recoverCodingKeysFromFolder(treeUri: android.net.Uri) {
         if (recoveringKeys) return
@@ -1236,11 +1265,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-/** "Forget these keys": deletes any custom imported files; built-in defaults stay active. */
+    /** "Forget these keys": the PC-side tool can always produce them again from the owner's own PSdZData. */
     fun forgetCodingKeys() {
         codingKeyStore.clearKeys()
-        hasNcdKey = codingKeyStore.hasNcdKey()
-        hasL3Key = codingKeyStore.hasL3Key()
+        hasNcdKey = false
+        hasL3Key = false
         codingBackup = null
         codingWriteLog = null
     }
@@ -1303,21 +1332,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         get() = if (forceWriteArmed) allCodingFixes else pendingCodingFixes
 
     /**
-- Whether WRITE CODING's button is enabled: a backup, a known VIN, and something to change. The keys are
-- checked separately when it's tapped (see [onWriteCodingTapped]) rather than gating `enabled` here, so a
-- tap with no keys loaded can still navigate to Signing tools instead of silently doing nothing.
+     * Whether WRITE CODING's button is enabled: a backup, a known VIN, and something to change. The keys are
+     * checked separately when it's tapped (see [onWriteCodingTapped]) rather than gating `enabled` here, so a
+     * tap with no keys loaded can still navigate to Signing tools instead of silently doing nothing.
      */
     val canWriteCoding: Boolean
         get() = codingBackup?.mem != null && detect.vin != null && codingFixes.isNotEmpty() && !codingBusy
 
     /**
-- Runs the write dialog's "Clear DTC?" choice ([choice] - none, head-unit-only, or the whole-car
-- broadcast macro, see [ClearDtcChoice]) and appends its steps to [codingWriteLog] so SHOW LOG
-- covers it too. Returns a short sentence to tack onto [feedback]: the head unit's own before/after
-- DTC count when both are readable (the [dtcCountBeforeWrite] snapshot READ BACKUP took, and a fresh
-- read now), otherwise just whether the clear itself went through - or nothing at all for DONT.
-- Called from [applyAaCoding] and [revertCoding] only once the head unit is confirmed back - never
-- right after the reset is sent.
+     * Runs the write dialog's "Clear DTC?" choice ([choice] - none, head-unit-only, or the whole-car
+     * broadcast macro, see [ClearDtcChoice]) and appends its steps to [codingWriteLog] so SHOW LOG
+     * covers it too. Returns a short sentence to tack onto [feedback]: the head unit's own before/after
+     * DTC count when both are readable (the [dtcCountBeforeWrite] snapshot READ BACKUP took, and a fresh
+     * read now), otherwise just whether the clear itself went through - or nothing at all for DONT.
+     * Called from [applyAaCoding] and [revertCoding] only once the head unit is confirmed back - never
+     * right after the reset is sent.
      */
     private fun clearCarFaultsAndDescribe(ip: String, choice: ClearDtcChoice): String {
         if (choice == ClearDtcChoice.DONT) return ""
@@ -1341,10 +1370,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-- Polls the head unit's SSH port (up to [timeoutMs]) so the post-write/revert re-check waits for the
-- ECU to actually be alive again instead of guessing with a fixed delay - checking too soon is what
-- made CHECK CODINGS misreport a plain read failure as "codings didn't pass" right after a write.
-- Returns true once SSH answers, false if it gave up waiting.
+     * Polls the head unit's SSH port (up to [timeoutMs]) so the post-write/revert re-check waits for the
+     * ECU to actually be alive again instead of guessing with a fixed delay - checking too soon is what
+     * made CHECK CODINGS misreport a plain read failure as "codings didn't pass" right after a write.
+     * Returns true once SSH answers, false if it gave up waiting.
      */
     private suspend fun waitForHeadUnitAlive(timeoutMs: Long = 40_000): Boolean {
         val hu = detect.hu ?: return true // no known address to probe - nothing to wait for
@@ -1475,12 +1504,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-- Read-only diagnostic: tries SecurityAccess requestSeed at a handful of candidate levels inside
-- the coding session - never sends a key, so nothing is ever unlocked or written to the car. For
-- when WRITE CODING's own "SecurityAccess: request seed" step is rejected: the reference project
-- this app's write flow is ported from is explicit that level 0x01 for the *coding* write was
-- carried over from the flash level (0x11), which was proven on a real car, but was never itself
-- independently confirmed - this finds out, on this car, instead of guessing further.
+     * Read-only diagnostic: tries SecurityAccess requestSeed at a handful of candidate levels inside
+     * the coding session - never sends a key, so nothing is ever unlocked or written to the car. For
+     * when WRITE CODING's own "SecurityAccess: request seed" step is rejected: the reference project
+     * this app's write flow is ported from is explicit that level 0x01 for the *coding* write was
+     * carried over from the flash level (0x11), which was proven on a real car, but was never itself
+     * independently confirmed - this finds out, on this car, instead of guessing further.
      */
     fun probeSecurityAccessLevels() {
         val ip = detect.zgw ?: return
@@ -1509,10 +1538,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var scanProblem: String? = null
 
     /**
-- Looks for the vehicle's SSH for an action that needs the head unit and has no address, or whose address does
-- not answer; returns the head unit's address when SSH answers there. No gateway (ZGW) scan: only Prepare
-- headunit needs that. Every page that needs the head unit does this for itself, instead of a dedicated
-- detection step before the rest of the app is reachable.
+     * Looks for the vehicle's SSH for an action that needs the head unit and has no address, or whose address does
+     * not answer; returns the head unit's address when SSH answers there. No gateway (ZGW) scan: only Prepare
+     * headunit needs that. Every page that needs the head unit does this for itself, instead of a dedicated
+     * detection step before the rest of the app is reachable.
      */
     private fun rescanForHost(): String? {
         NetworkBinder.bindToLocalNetwork(ctx)
@@ -1570,8 +1599,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-- "Prepare headunit": today, a way to its own GitHub-adjacent SSH access (opening it needs the car's Ethernet
-- gateway, ZGW); later, checking and changing its coding as well.
+     * "Prepare headunit": today, a way to its own GitHub-adjacent SSH access (opening it needs the car's Ethernet
+     * gateway, ZGW); later, checking and changing its coding as well.
      */
     fun choosePrepare() {
         // start this page clean; a tap on CHECK CODINGS/READ BACKUP/etc. sets its own feedback right away.
@@ -1697,8 +1726,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun norm(v: String?): String? = v?.takeIf { it.isNotBlank() }
 
     /**
-- The list shows every documented setting, in README order. Settings that are in the file but that the README
-- does not name (a typo, or something newer than the list) follow at the end, so nothing in the file is hidden.
+     * The list shows every documented setting, in README order. Settings that are in the file but that the README
+     * does not name (a typo, or something newer than the list) follow at the end, so nothing in the file is hidden.
      */
     private fun buildRows(doc: EnvDoc?, baseline: EnvDoc?): List<Opt> {
         val known = catalog.map { it.key }.toSet()
@@ -1719,8 +1748,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /**
-- The options added by hand, first in the list. A name the README's list has by now (a newer sync) is not
-- listed twice: the README's row takes over.
+     * The options added by hand, first in the list. A name the README's list has by now (a newer sync) is not
+     * listed twice: the README's row takes over.
      */
     private fun customRows(): List<Opt> {
         val known = catalog.map { it.key }.toSet()
@@ -1745,8 +1774,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-- "+ Add an option". Returns the problem to show in the dialog, or null when it worked. A name the list already
-- has is not added twice: that row is shown instead (and gets the value, if one was typed).
+     * "+ Add an option". Returns the problem to show in the dialog, or null when it worked. A name the list already
+     * has is not added twice: that row is shown instead (and gets the value, if one was typed).
      */
     fun addCustom(name: String, value: String): String? {
         val p = when (val r = CustomOption.parse(name, value)) {
