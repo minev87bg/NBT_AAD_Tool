@@ -486,7 +486,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var baseDoc: EnvDoc? = null
 
     /** The values as they were on the car when last read (or last saved); changes are measured against this. */
-    var orig by mutableStateOf>(emptyMap())
+    var orig: Map<String, String?> by mutableStateOf(emptyMap())
     var confirmRead by mutableStateOf(false)
     var review by mutableStateOf<ReviewState?>(null)
 
