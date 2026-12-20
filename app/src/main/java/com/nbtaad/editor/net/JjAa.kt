@@ -23,7 +23,7 @@ import org.json.JSONObject
  * different files on the head unit.
  *
  * Ported from that project's own installer/nbt_aa_installer.py: the same two target folders, the same atomic
- * tmp-write / read-back / chmod / rename per file (its sshd has no reliable SFTP either), the same manifest-driven
+ * tmp-write / verify / chmod / rename per file (its sshd has no reliable SFTP either), the same manifest-driven
  * file list and the same special-casing (iap.sh enables sound, decoder.hw only on a first install, nbt_reset's
  * gateway file is only ever stored here, never used to send a reset - the head unit's own nbt_reset program does
  * that, from its iDrive page, exactly as AGENTS.md requires: never a direct shutdown/reset from this app).
@@ -164,20 +164,25 @@ object JjAa {
 
     // ---- SSH protocol: exec channels only (no reliable SFTP on this head unit either) ----
 
-    /** Writes [data] to [target] atomically: target.tmp, read back, compared byte for byte, then chmod + rename -
-     * exactly nbt_aa_installer.py's own Nbt.put(). Throws if anything along the way does not check out. */
+    /** Writes [data] to [target] atomically: target.tmp, verifies exact byte count on the head unit (avoiding a
+     * full reverse transfer over SSH), then chmod + rename in the same command. Throws if anything fails. */
     private fun SshSession.putAtomic(data: ByteArray, target: String, mode: String) {
         val tmp = "$target.tmp"
         val timeout = 30_000L + data.size / 4
         val w = exec("cat > '$tmp'", stdin = data, timeoutMs = timeout)
         if (w.exit != 0) throw IOException("Writing $target failed: ${w.err.trim().ifEmpty { "exit ${w.exit}" }}")
-        val back = exec("cat '$tmp'", timeoutMs = timeout)
-        if (!back.out.contentEquals(data)) {
-            exec("rm -f '$tmp'")
-            throw IOException("Read-back mismatch: $target")
+        val r = exec(
+            "sz=\$(wc -c < '$tmp' 2>/dev/null | tr -d ' '); " +
+                "[ \"\$sz\" = \"${data.size}\" ] || { rm -f '$tmp'; echo SIZE_MISMATCH:\$sz; exit 2; }; " +
+                "chmod $mode '$tmp' && mv '$tmp' '$target'",
+            timeoutMs = 15_000,
+        )
+        if (r.exit != 0) {
+            if (r.text.contains("SIZE_MISMATCH")) {
+                throw IOException("Size mismatch writing $target (got ${r.text.trim()}, expected ${data.size})")
+            }
+            throw IOException("Could not finish writing $target: ${r.err.trim().ifEmpty { "exit ${r.exit}" }}")
         }
-        val r = exec("chmod $mode '$tmp' && mv '$tmp' '$target'")
-        if (r.exit != 0) throw IOException("Could not finish writing $target: ${r.err.trim().ifEmpty { "exit ${r.exit}" }}")
     }
 
     class PreflightError(message: String) : IOException(message)

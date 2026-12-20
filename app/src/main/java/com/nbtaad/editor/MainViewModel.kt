@@ -173,6 +173,178 @@
                 inst.open()
                 screen = Screen.TILE
                 return true
+                inst.useDownloaded(file, origin, topic.url, shelfId = kept?.id)
+                screen = Screen.INSTALL
+            }
+        },
+        onKeep = { file, topic, link ->
+            val kind = if (topic.isPr) "pull request" else "issue"
+            inst.keepForLater(file, "$kind #${topic.number}, shared by ${link.by.ifBlank { "someone" }}", topic.url, link.url) != null
+        },
+        isKept = { file -> inst.isKept(file) },
+        keptCopy = { link, topic -> inst.keptCopy(link.url, link.name, topic.url) },
+    )
+
+    /** The manual way of POST WITH LOGS: the daemon's logs from the head unit, packed into a zip for an issue. */
+    val contribute = ContributeController(
+        ctx, viewModelScope, host = { detect.hu }, rescan = { rescanForHost() }, problem = { scanProblem },
+        headUnitVersion = { inst.unit?.installedVersion },
+    )
+
+    /** The log wizard: from "I want to test this" to the logs on the page, with the app's own pages as steps on the way. */
+    val wizard = WizardController(
+        ctx, viewModelScope, host = { detect.hu }, zgw = { detect.zgw },
+        onHost = { hu, open -> detect = detect.copy(hu = hu, ssh = open) },
+        contribute = contribute,
+    )
+
+    /** True while the settings page or the install page was opened from the wizard: they then offer the way back. */
+    var fromWizard by mutableStateOf(false); private set
+
+    var themeMode by mutableStateOf(themePrefs.read())
+
+    fun cycleTheme() {
+        themeMode = when (themeMode) {
+            ThemeMode.SYSTEM -> ThemeMode.LIGHT
+            ThemeMode.LIGHT -> ThemeMode.DARK
+            ThemeMode.DARK -> ThemeMode.SYSTEM
+        }
+        themePrefs.write(themeMode)
+    }
+
+    // ---------------- detecting the car ----------------
+    var busy by mutableStateOf(false)
+    var resetting by mutableStateOf(false)
+    private var feedbackState by mutableStateOf("")
+
+    /** The line a page shows while it looks for the car or resets it; whatever it says is also written to the log. */
+    var feedback: String
+        get() = feedbackState
+        set(v) {
+            feedbackState = v
+            AppLog.i("Detect", v)
+        }
+    var feedbackError by mutableStateOf(false)
+    var detect by mutableStateOf(DetectState())
+
+    /**
+     * The progress of a reset that was started from a result window (install, go back, save): null while none is shown.
+     * The windows clear it when they close, and the reset stops writing to it then.
+     */
+    var resetNote by mutableStateOf<String?>(null)
+
+    var askDraft by mutableStateOf(false)
+    var manualDialog by mutableStateOf(false)
+
+    /** "Connection status" from the global 3-dot menu ([MoreMenu]/[ConnectionStatusDialog]): just a read-out of
+     * [detect], nothing it changes - open everywhere, unlike the platform hubs' own status line. */
+    var connectionStatusDialog by mutableStateOf(false)
+    private var pollJob: Job? = null
+
+    // ---------------- the car's network and the dongle (this session only) ----------------
+
+    /** The WiFi the car answered on at the last good look for it; null before one, and while it looks again. */
+    var carNet by mutableStateOf<CarNet?>(null); private set
+
+    /** The dongle's WiFi name and password as the person gave them. In memory only: gone when the app closes. */
+    var dongle by mutableStateOf<DongleWifi?>(null); private set
+    private var dongleDeclined = false
+
+    /** The question "is this your WiFi dongle?" (the name and the password). */
+    var askDongle by mutableStateOf(false)
+
+    /** The window of CONNECT AGAIN: Bluetooth off first, then the dongle's WiFi. */
+    var connectDialog by mutableStateOf(false)
+
+    /** Brings the phone back to the dongle's WiFi with the name and password the person gave. */
+    val carWifi = CarWifi(ctx)
+
+    override fun onCleared() {
+        carWifi.release()
+        super.onCleared()
+    }
+
+    // ---------------- screen 2: options ----------------
+    var optBusy by mutableStateOf(false)
+    private var optFeedbackState by mutableStateOf("")
+    var optFeedback: String
+        get() = optFeedbackState
+        set(v) {
+            optFeedbackState = v
+            AppLog.i("Options", v)
+        }
+    var optError by mutableStateOf(false)
+    var rows by mutableStateOf<List<Opt>>(emptyList())
+    val values = mutableStateMapOf<String, String?>()
+    var saveDialog by mutableStateOf<SaveDialogState?>(null)
+    private var baseDoc: EnvDoc? = null
+
+    /** The values as they were on the car when last read (or last saved); changes are measured against this. */
+    var orig: Map<String, String?> by mutableStateOf(emptyMap())
+    var confirmRead by mutableStateOf(false)
+    var review by mutableStateOf<ReviewState?>(null)
+
+    /** Narrowing the long list down. */
+    var search by mutableStateOf("")
+    var onlyActive by mutableStateOf(false)
+
+    /** True once the file on the head unit was read (or a draft loaded): only then is SAVE safe. */
+    val fileKnown: Boolean get() = baseDoc != null
+
+    // ---------------- the list of settings (from the project's README) ----------------
+    private val catalogStore = CatalogStore(ctx)
+    private var catalog: List<Opt> = emptyList()
+    private var catalogSource = CatalogStore.Source.BUNDLED
+    private var catalogSavedAt: Long? = null
+    var syncBusy by mutableStateOf(false)
+    var syncMessage by mutableStateOf("")
+    var syncOk by mutableStateOf(false)
+
+    // options the person added by hand (settings of newer builds that the README does not list yet)
+    private val customStore = CustomOptionStore(ctx)
+    private var customKeys: List<String> = customStore.load()
+
+    /** The "+ Add an option" dialog: the name it starts with, or null while it is closed. */
+    var addDialog by mutableStateOf<String?>(null)
+
+    init {
+        val loaded = catalogStore.load()
+        catalog = loaded.options
+        catalogSource = loaded.source
+        catalogSavedAt = loaded.savedAt
+        // synchronized again every time the settings page opens (openOptions), not here: that is where it is shown
+    }
+
+    // ---------------- updates of this app (from the project's GitHub releases) ----------------
+    var updatePhase by mutableStateOf(UpdatePhase.IDLE)
+    var updateMessage by mutableStateOf("")
+    var updateOffer by mutableStateOf<UpdateOffer?>(null)
+    var updateProgress by mutableStateOf(0f)
+
+    /** The tag of the last offer the person closed the popup on, so the same version does not keep popping back up. */
+    private var updateDialogDismissedFor by mutableStateOf<String?>(null)
+
+    /**
+     * A new version is ready and the person has not already closed the popup for this exact one: show it. Covers the
+     * download and a failed attempt too, so the popup stays up through the whole thing instead of vanishing the moment
+     * something goes wrong; a failure of the background check itself (no [updateOffer]) does not pop anything up.
+     */
+    val showUpdateDialog: Boolean
+        get() = updateOffer != null &&
+            updatePhase in setOf(UpdatePhase.AVAILABLE, UpdatePhase.DOWNLOADING, UpdatePhase.FAILED) &&
+            updateOffer?.tag != updateDialogDismissedFor
+
+    fun dismissUpdateDialog() {
+        updateDialogDismissedFor = updateOffer?.tag
+    }
+
+    // after the properties above: initializers and init blocks run in the order they are written
+    init {
+        checkUpdate()
+        viewModelScope.launch {
+            while (isActive) {
+                delay(UPDATE_CHECK_INTERVAL_MS)
+                checkUpdate()
             }
             val look = AddOns.menuLookKitOf(file.name, file.bytes) ?: return false
             menuLook.show(MenuLookController.Shown(look, file.name, origin, pageUrl, shelfId))

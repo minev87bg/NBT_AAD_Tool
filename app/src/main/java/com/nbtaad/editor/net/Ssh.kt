@@ -142,7 +142,7 @@ class SshSession(
         ch.connect(5000)
 
         val out = ByteArrayOutputStream()
-        val buf = ByteArray(4096)
+        val buf = ByteArray(32768)
         val end = System.currentTimeMillis() + timeoutMs
         var early = false
         try {
@@ -170,7 +170,7 @@ class SshSession(
                     AppLog.w("SSH", "exec timed out after $timeoutMs ms [${LogText.brief(cmd)}]")
                     throw IOException("Timed out running a command on the head unit")
                 }
-                Thread.sleep(40)
+                Thread.sleep(5)
             }
             val res = Result(out.toByteArray(), errBuf.toString("UTF-8"), if (early) 0 else ch.exitStatus)
             AppLog.d(

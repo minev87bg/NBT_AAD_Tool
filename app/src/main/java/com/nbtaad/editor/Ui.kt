@@ -253,6 +253,7 @@ internal fun MoreMenu(vm: MainViewModel, modifier: Modifier) {
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Detect HU") }, onClick = { open = false; vm.detectCarNow() })
             DropdownMenuItem(text = { Text("Connection status") }, onClick = { open = false; vm.connectionStatusDialog = true })
             DropdownMenuItem(text = { Text("App log") }, onClick = { open = false; vm.showLog = true })
             DropdownMenuItem(text = { Text("Manual IPs") }, onClick = { open = false; vm.manualDialog = true })
