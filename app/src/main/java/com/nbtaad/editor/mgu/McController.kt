@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.nbtaad.editor.MguKeyFinder
+import com.nbtaad.editor.MguNetworkScanner
+import com.nbtaad.editor.MguProfileStore
 import com.nbtaad.editor.data.MguKeyStore
 import com.nbtaad.editor.log.AppLog
 import com.nbtaad.editor.net.CarDetector
@@ -34,7 +37,9 @@ class McController(
     private val host: () -> String?,
 ) {
     private val keyStore = MguKeyStore(ctx)
+    private val profileStore = MguProfileStore(ctx)
 
+    var vin by mutableStateOf("")
     var keyPem by mutableStateOf(keyStore.readKey() ?: "")
     var hostOverride by mutableStateOf(keyStore.readHostOverride())
     var keySaved by mutableStateOf(keyStore.readKey() != null); private set
@@ -44,7 +49,10 @@ class McController(
     var error by mutableStateOf(false); private set
 
     fun saveKey() {
-        val pem = keyPem.trim()
+        val normalized = MguKeyFinder.normalizePrivateKey(keyPem)
+        val pem = normalized ?: keyPem.trim()
+        if (normalized != null) keyPem = normalized
+
         keyStore.writeHostOverride(hostOverride)
         if (pem.isEmpty()) {
             keyStore.clearKey()
@@ -53,11 +61,127 @@ class McController(
             keyStore.writeKey(pem)
             keySaved = true
         }
+
+        val cleanVin = vin.trim().uppercase()
+        val rawHost = hostOverride.trim()
+        if (cleanVin.isNotEmpty() && rawHost.isNotEmpty()) {
+            val (h, port) = parseHostPort(rawHost)
+            profileStore.saveProfile(cleanVin, h, port, pem.ifEmpty { null })
+        }
+    }
+
+    fun loadProfile() {
+        val cleanVin = vin.trim().uppercase()
+        if (cleanVin.isEmpty()) {
+            message = "Enter a VIN first to load a saved profile."
+            error = true
+            return
+        }
+        val profile = profileStore.getProfile(cleanVin)
+        if (profile == null) {
+            message = "No saved profile found for VIN $cleanVin."
+            error = true
+            return
+        }
+        hostOverride = if (profile.port == 22) profile.ip else "${profile.ip}:${profile.port}"
+        if (!profile.privateKey.isNullOrBlank()) {
+            keyPem = profile.privateKey
+        }
+        error = false
+        message = "Loaded profile for $cleanVin (${hostOverride})."
+    }
+
+    fun findKeyInDownloads() {
+        if (busy) return
+        busy = true
+        error = false
+        message = "Searching Downloads for a recent private key…"
+        scope.launch(Dispatchers.IO) {
+            try {
+                val found = MguKeyFinder.findRecentPrivateKey(ctx)
+                if (found != null) {
+                    keyPem = found.content
+                    error = false
+                    message = "Found key: ${found.displayName} (${found.minutesAgo} min ago). Tap SAVE to keep it."
+                } else {
+                    error = true
+                    message = "No valid private key found in Downloads from the last 30 minutes."
+                }
+            } catch (e: Exception) {
+                AppLog.w("Mgu", "Key search failed: ${e.javaClass.simpleName}: ${e.message}")
+                message = friendlyError(e)
+                error = true
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun scanForSsh() {
+        if (busy) return
+        busy = true
+        error = false
+        message = "Scanning local networks for MGU SSH (ports 22, 2222)…"
+        scope.launch(Dispatchers.IO) {
+            try {
+                NetworkBinder.bindToLocalNetwork(ctx)
+                val preferredIp = hostOverride.trim().takeIf { it.isNotEmpty() }?.let { parseHostPort(it).first }
+                    ?: host()?.let { parseHostPort(it).first }
+                val found = scanLocalSubnets(preferredIp)
+                if (found != null) {
+                    val (ip, port) = found
+                    hostOverride = if (port == 22) ip else "$ip:$port"
+                    error = false
+                    message = "Found SSH server at $hostOverride."
+                } else {
+                    error = true
+                    message = "No open SSH server found on local networks."
+                }
+            } catch (e: Exception) {
+                AppLog.w("Mgu", "SSH scan failed: ${e.javaClass.simpleName}: ${e.message}")
+                message = friendlyError(e)
+                error = true
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private suspend fun scanLocalSubnets(preferredIp: String?): Pair<String, Int>? {
+        val prefixes = mutableListOf<String>()
+        try {
+            val nets = CarDetector.localNetworks()
+            val it = nets.javaClass.getMethod("iterator").invoke(nets) as? Iterator<*>
+            // If CarDetector returns strings/InetAddresses or subnet objects, fall back cleanly below.
+            if (it != null) {
+                while (it.hasNext()) {
+                    val s = it.next().toString()
+                    val m = Regex("""(\d{1,3}\.\d{1,3}\.\d{1,3})""").find(s)
+                    if (m != null && m.value !in prefixes) prefixes.add(m.value)
+                }
+            }
+        } catch (_: Exception) {
+            // Ignore reflection mismatch and use standard prefixes
+        }
+        if ("169.254.199" !in prefixes && preferredIp?.startsWith("169.254.") == true) {
+            prefixes.add(preferredIp.substringBeforeLast('.'))
+        }
+        for (prefix in prefixes) {
+            val hit = MguNetworkScanner.findMguSshHost(
+                subnetPrefix = prefix,
+                preferredIp = preferredIp
+            )
+            if (hit != null) return hit
+        }
+        return null
     }
 
     fun checkStatus() {
         if (busy) return
-        val pem = keyPem.trim()
+        val normalized = MguKeyFinder.normalizePrivateKey(keyPem)
+        val pem = normalized ?: keyPem.trim()
+        if (normalized != null) keyPem = normalized
+
         if (pem.isEmpty()) {
             message = "Paste the car's root SSH key first (see \"Root SSH\" below), then Save."
             error = true
@@ -70,7 +194,9 @@ class McController(
             try {
                 NetworkBinder.bindToLocalNetwork(ctx)
                 val target = hostOverride.trim().ifEmpty {
-                    host() ?: MguDetector.findHost(CarDetector.localNetworks())
+                    host()
+                        ?: MguDetector.findHost(CarDetector.localNetworks())
+                        ?: scanLocalSubnets(null)?.let { (ip, port) -> if (port == 22) ip else "$ip:$port" }
                 }
                 if (target == null) {
                     message = "No MGU head unit found. Join the car's own WiFi, connect ENET, or enter its address below."
@@ -91,6 +217,10 @@ class McController(
                     } else {
                         "Logged in to $target as root - the connection works. " +
                             "The Store's deploy tool isn't installed on this head unit yet (next up)."
+                    }
+                    val cleanVin = vin.trim().uppercase()
+                    if (cleanVin.isNotEmpty()) {
+                        profileStore.saveProfile(cleanVin, h, port, pem)
                     }
                 }
             } catch (e: Exception) {
