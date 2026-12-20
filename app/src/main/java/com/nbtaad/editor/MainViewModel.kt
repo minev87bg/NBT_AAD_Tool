@@ -711,8 +711,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Global "Detect HU" from the 3-dot menu: clears any manual override on NBT1, re-scans the car and refreshes
      *  the current NBT1 status if that screen is open. */
-    fun detectCarNow() {
+fun detectCarNow() {
         jjAa.hostOverride = ""
+        connectionStatusDialog = true // Отваря диалога веднага
         if (busy) return
         busy = true
         feedbackError = false
@@ -722,6 +723,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 NetworkBinder.bindToLocalNetwork(ctx)
                 val r = detectCar { feedback = it }
                 applyResult(r)
+                // Ако е намерен IP адрес, го попълваме в полето на NBT1
+                if (!r.huIp.isNullOrBlank()) {
+                    jjAa.hostOverride = r.huIp
+                }
                 if (screen == Screen.JJ_AA) jjAa.readUnit()
             } catch (e: Exception) {
                 AppLog.e("Detect", "Detect HU failed", e)
