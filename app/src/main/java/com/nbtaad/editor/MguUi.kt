@@ -66,6 +66,24 @@ fun HubMguScreen(vm: MainViewModel) {
             Column(Modifier.padding(16.dp)) {
                 Text("Head unit status", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = mc.vin,
+                        onValueChange = { mc.vin = it },
+                        label = { Text("VIN (optional profile)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = { mc.loadProfile() },
+                        enabled = !mc.busy,
+                    ) { Text("LOAD") }
+                }
+                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = mc.keyPem,
                     onValueChange = { mc.keyPem = it },
@@ -76,6 +94,12 @@ fun HubMguScreen(vm: MainViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { mc.findKeyInDownloads() },
+                    enabled = !mc.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("FIND KEY IN DOWNLOADS") }
+                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = mc.hostOverride,
                     onValueChange = { mc.hostOverride = it },
@@ -84,6 +108,12 @@ fun HubMguScreen(vm: MainViewModel) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { mc.scanForSsh() },
+                    enabled = !mc.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("SCAN NETWORK FOR SSH") }
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth()) {
                     OutlinedButton(onClick = { mc.saveKey() }, modifier = Modifier.weight(1f)) {
