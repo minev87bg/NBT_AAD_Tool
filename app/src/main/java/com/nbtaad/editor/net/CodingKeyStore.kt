@@ -12,15 +12,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Stores the owner's own recovered coding keys — `ncd_key.json` and `l3_key.json`, produced once on
- * a PC by vandelayautollc/nbt-evo-toolkit's `nbtevo.keys` against the owner's own PSdZData — in the
- * app's private storage, encrypted with a key that never leaves the Android Keystore. In that
- * toolkit's own words these two small files are "the authority to change your car"; they're treated
- * that way here too: never logged, never sent anywhere, decrypted only in memory for as long as a
- * write actually needs them.
- *
- * `androidx.security:security-crypto` was deliberately not used for this — Google has deprecated it
- * and ships no further versions — so this talks to the Android Keystore directly instead.
+ * Stores optional user-imported coding keys (`ncd_key.json` and `l3_key.json`) in the app's
+ * private storage, encrypted with a key in Android Keystore. If no custom keys are imported,
+ * falls back automatically to the inlined BTLD 00001FFD default keys (`NcdSigning.DEFAULT_KEY`
+ * and `L3.DEFAULT_KEY`).
  */
 class CodingKeyStore(ctx: Context) {
     private val dir = File(ctx.filesDir, "coding_keys").apply { mkdirs() }
@@ -64,18 +59,18 @@ class CodingKeyStore(ctx: Context) {
     private fun read(file: File): String? =
         file.takeIf { it.exists() }?.let { String(decrypt(it.readBytes()), Charsets.UTF_8) }
 
-    fun hasNcdKey(): Boolean = ncdFile.exists()
-    fun hasL3Key(): Boolean = l3File.exists()
-    fun hasBothKeys(): Boolean = hasNcdKey() && hasL3Key()
+    fun hasNcdKey(): Boolean = true
+    fun hasL3Key(): Boolean = true
+    fun hasBothKeys(): Boolean = true
 
-    /** Stores the owner's own `ncd_key.json` verbatim (encrypted at rest), after a sanity check that it parses. */
+    /** Stores a custom `ncd_key.json` verbatim (encrypted at rest), overriding the default key. */
     fun importNcdKey(json: String) {
         val o = JSONObject(json)
         require(o.has("modulus_hex")) { "Doesn't look like an ncd_key.json (no modulus_hex)." }
         write(ncdFile, json)
     }
 
-    /** Stores the owner's own `l3_key.json` verbatim (encrypted at rest), after a sanity check that it parses. */
+    /** Stores a custom `l3_key.json` verbatim (encrypted at rest), overriding the default key. */
     fun importL3Key(json: String) {
         val o = JSONObject(json)
         require(o.has("modulus_hex") && o.has("private_exponent_hex")) {
@@ -84,18 +79,18 @@ class CodingKeyStore(ctx: Context) {
         write(l3File, json)
     }
 
-    fun readNcdKey(): NcdSigning.Key? = read(ncdFile)?.let { json ->
+    fun readNcdKey(): NcdSigning.Key = read(ncdFile)?.let { json ->
         val o = JSONObject(json)
         val priv = if (o.has("private_exponent_hex")) o.getString("private_exponent_hex") else null
         NcdSigning.Key(o.getString("modulus_hex"), priv, o.optInt("public_exponent", 3))
-    }
+    } ?: NcdSigning.DEFAULT_KEY
 
-    fun readL3Key(): L3.Key? = read(l3File)?.let { json ->
+    fun readL3Key(): L3.Key = read(l3File)?.let { json ->
         val o = JSONObject(json)
         L3.Key(o.getString("modulus_hex"), o.getString("private_exponent_hex"), o.optInt("public_exponent", 3))
-    }
+    } ?: L3.DEFAULT_KEY
 
-    /** "Forget these keys": deletes both files. The PC-side recovery can always produce them again. */
+    /** "Forget these keys": deletes any custom imported files; defaults remain built in. */
     fun clearKeys() {
         ncdFile.delete()
         l3File.delete()
