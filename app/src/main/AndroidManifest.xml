@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <!-- lets the app hand its own newer version (downloaded from the project's GitHub releases) to the installer -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- only to scan the QR code that carries an MGU head unit's SSH key; nothing is recorded or sent -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- to see whether the GitHub app is on the phone (POST WITHOUT LOGS opens the page in it) -->
     <queries>

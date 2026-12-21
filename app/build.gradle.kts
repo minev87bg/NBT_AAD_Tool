@@ -67,6 +67,11 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     // maintained JSch fork: still supports the old ssh-dss / ssh-rsa / hmac-sha1 the head unit needs
     implementation("com.github.mwiede:jsch:0.2.21")
+    // scans the QR code that carries an MGU head unit's root SSH key
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("androidx.camera:camera-camera2:1.4.0")
+    implementation("androidx.camera:camera-lifecycle:1.4.0")
+    implementation("androidx.camera:camera-view:1.4.0")
 
     // plain JVM tests of the settings parser (run by the GitHub build)
     testImplementation("junit:junit:4.13.2")

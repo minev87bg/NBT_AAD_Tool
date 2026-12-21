@@ -5,6 +5,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +31,7 @@ import com.nbtaad.editor.mgu.McController
 @Composable
 fun HubMguScreen(vm: MainViewModel) {
     val mc = vm.mc
+    var showScanner by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -94,11 +99,28 @@ fun HubMguScreen(vm: MainViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = { mc.findKeyInDownloads() },
-                    enabled = !mc.busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("FIND KEY IN DOWNLOADS") }
+                if (showScanner) {
+                    MguQrScannerDialog(
+                        onDismiss = { showScanner = false },
+                        onKeyScanned = { scanned ->
+                            mc.keyPem = scanned
+                            mc.saveKey()
+                        },
+                    )
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { mc.findKeyInDownloads() },
+                        enabled = !mc.busy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("FIND IN DOWNLOADS", fontSize = 11.sp) }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { showScanner = true },
+                        enabled = !mc.busy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("SCAN QR CODE", fontSize = 11.sp) }
+                }
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = mc.hostOverride,
