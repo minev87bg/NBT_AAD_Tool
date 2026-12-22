@@ -492,25 +492,42 @@ internal fun UpdateAvailableDialog(vm: MainViewModel) {
 internal fun ManualDialog(vm: MainViewModel) {
     var zgw by remember { mutableStateOf(vm.detect.zgw ?: "") }
     var hu by remember { mutableStateOf(vm.detect.hu ?: "") }
+    var remote by remember { mutableStateOf(vm.manualRemote) }
     AlertDialog(
         onDismissRequest = { vm.manualDialog = false },
-        title = { Text("Set addresses manually") },
+        title = { Text(if (remote) "Remote connection" else "Set addresses manually") },
         text = {
             Column {
-                Text("Use this if detection fails. The gateway can stay empty.", fontSize = 12.sp)
+                Text(
+                    if (remote)
+                        "The car is shared over a VPN (e.g. MDiag's Share connection). Enter the shared address once; " +
+                            "it is used as both the gateway and the head unit (SSH on port 22, gateway on port 6801). " +
+                            "This phone must be on the same VPN."
+                    else
+                        "Use this if detection fails. The gateway can stay empty.",
+                    fontSize = 12.sp,
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = zgw, onValueChange = { zgw = it }, singleLine = true,
-                    label = { Text("ZGW address") },
+                    label = { Text(if (remote) "Shared address (or gateway)" else "ZGW address") },
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = hu, onValueChange = { hu = it }, singleLine = true,
-                    label = { Text("Head unit address") },
+                    label = { Text(if (remote) "Head unit (leave empty to reuse the address above)" else "Head unit address") },
                 )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { remote = !remote },
+                ) {
+                    Checkbox(checked = remote, onCheckedChange = { remote = it })
+                    Text("Remote connection over a VPN", fontSize = 13.sp)
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { vm.setManual(zgw, hu) }) { Text("Check") } },
+        confirmButton = { TextButton(onClick = { vm.setManual(zgw, hu, remote) }) { Text("Check") } },
         dismissButton = { TextButton(onClick = { vm.manualDialog = false }) { Text("Cancel") } },
     )
 }

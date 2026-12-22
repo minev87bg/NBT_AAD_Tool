@@ -70,6 +70,15 @@ object NetworkBinder {
     @Volatile
     private var held: Network? = null
 
+    /**
+     * A remote connection over a VPN is in use (the car is shared with MDiag, or any VPN app reaches it): the app's
+     * traffic to the head unit must go THROUGH the VPN, so the app must NOT bind itself to WiFi/Ethernet (that would
+     * send the packets out the local link and bypass the VPN). VPN-agnostic: whatever routes the shared address, the
+     * system's own routing reaches it once the app is left unbound. Set from the manual-address dialog's "remote" tick.
+     */
+    @Volatile
+    var remoteMode: Boolean = false
+
     /** The app was given a network of its own: tie the app to it. */
     fun hold(ctx: Context, network: Network) {
         held = network
@@ -99,6 +108,8 @@ object NetworkBinder {
      * request: a network that is gone leaves a dead binding behind, and then no new connection can be made at all.
      */
     fun bindToLocalNetwork(ctx: Context) {
+        // A remote connection goes over a VPN: do not bind to WiFi/Ethernet, or the packets would leave the VPN.
+        if (remoteMode) { unbind(ctx); return }
         try {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             // the WiFi the app asked for itself (Connect again) comes first, as long as it is still there
@@ -234,7 +245,10 @@ object CarDetector {
         }
     }
 
-    fun sshOpen(ip: String): Boolean = probe(ip, SSH_PORT, 2000) == PortState.OPEN
+    fun sshOpen(ip: String): Boolean = sshOpenAt(ip, SSH_PORT)
+
+    /** Is SSH open at this address and port? (A remote/VPN relay may forward the head unit's port 22 as it is, or on another port.) */
+    fun sshOpenAt(ip: String, port: Int): Boolean = probe(ip, port, 2000) == PortState.OPEN
 
     internal fun banner(ip: String): String? = try {
         Socket().use { s ->

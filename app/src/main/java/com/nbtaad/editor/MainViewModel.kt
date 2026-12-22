@@ -47,6 +47,8 @@ import com.nbtaad.editor.net.EnvRemote
 import com.nbtaad.editor.net.Hsfz
 import com.nbtaad.editor.net.Internet
 import com.nbtaad.editor.net.NetworkBinder
+import com.nbtaad.editor.net.RemoteConn
+import com.nbtaad.editor.net.parseHostPort
 import com.nbtaad.editor.net.PlatformCheck
 import com.nbtaad.editor.net.PortProbe
 import com.nbtaad.editor.net.Reach
@@ -441,6 +443,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var askDraft by mutableStateOf(false)
     var manualDialog by mutableStateOf(false)
+    /** The manual dialog's "remote connection over a VPN" tick (MDiag sharing, or any VPN app): remembered between opens. */
+    var manualRemote by mutableStateOf(false)
 
     /** "Connection status" from the global 3-dot menu ([MoreMenu]/[ConnectionStatusDialog]): just a read-out of
      * [detect], nothing it changes - open everywhere, unlike the platform hubs' own status line. */
@@ -720,6 +724,7 @@ fun detectCarNow() {
         feedback = "Detecting head unit…"
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                NetworkBinder.remoteMode = false
                 NetworkBinder.bindToLocalNetwork(ctx)
                 val r = detectCar { feedback = it }
                 applyResult(r)
@@ -883,24 +888,29 @@ fun detectCarNow() {
         }
     }
 
-    fun setManual(zgwText: String, huText: String) {
+    fun setManual(zgwText: String, huText: String, remote: Boolean = false) {
         manualDialog = false
+        manualRemote = remote
         pollJob?.cancel()
         resetting = false
         busy = true
         feedbackError = false
-        feedback = "Checking the entered addresses…"
+        feedback = if (remote) "Checking the remote connection…" else "Checking the entered addresses…"
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                // A remote connection goes over a VPN: the app must not bind to WiFi/Ethernet while it is in use.
+                NetworkBinder.remoteMode = remote
                 NetworkBinder.bindToLocalNetwork(ctx)
-                val z = zgwText.trim().ifEmpty { null }
-                val h = huText.trim().ifEmpty { null }
-                AppLog.i("Detect", "Manual addresses: gateway $z, head unit $h")
+                val (z, h) = if (remote) RemoteConn.effective(zgwText, huText)
+                    else zgwText.trim().ifEmpty { null } to huText.trim().ifEmpty { null }
+                AppLog.i("Detect", (if (remote) "Remote (VPN) addresses: " else "Manual addresses: ") + "gateway $z, head unit $h")
                 val vin = z?.let { Hsfz.readVin(it) }
-                val ssh = h?.let { CarDetector.sshOpen(it) } ?: false
+                val ssh = h?.let { val (host, port) = parseHostPort(it, CarDetector.SSH_PORT); CarDetector.sshOpenAt(host, port) } ?: false
                 detect = DetectState(z != null || h != null, z, h, vin, ssh)
+                feedbackError = h != null && !ssh
                 feedback = when {
-                    h != null && ssh -> "SSH is open on $h."
+                    h != null && ssh -> if (remote) "SSH is open on $h over the VPN." else "SSH is open on $h."
+                    h != null && remote -> "No SSH answer from $h over the VPN. Check that MDiag is sharing the car and this phone is on the VPN."
                     h != null -> "SSH is closed on $h."
                     else -> "Gateway set. Enter the head unit address too."
                 }
@@ -1550,6 +1560,15 @@ fun detectCarNow() {
      */
     private fun rescanForHost(): String? {
         NetworkBinder.bindToLocalNetwork(ctx)
+        if (NetworkBinder.remoteMode) {
+            // A remote (VPN) connection is fixed: do not scan the local networks (the shared head unit is not on them),
+            // just re-check SSH on the address that was entered.
+            val hu = detect.hu
+            val open = hu != null && run { val (host, port) = parseHostPort(hu, CarDetector.SSH_PORT); CarDetector.sshOpenAt(host, port) }
+            scanProblem = if (open) null else "No SSH answer from ${hu ?: "the head unit"} over the VPN. Check the remote connection."
+            AppLog.i("Detect", "Remote connection: SSH on $hu is ${if (open) "open" else "closed"}")
+            return if (open) hu else null
+        }
         AppLog.i("Detect", if (detect.hu == null) "Looking for the head unit (none known yet)" else "Looking for the head unit again (no SSH connection)")
         val r = detectCarSsh { AppLog.i("Detect", it) }
         applyResult(r)

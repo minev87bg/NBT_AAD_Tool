@@ -27,6 +27,19 @@ data class CarNet(val ifName: String, val ip: String, val subnet: String, val ss
 data class DongleWifi(val ssid: String, val password: String)
 
 /** Small pure helpers, tested without a phone. */
+/**
+ * A remote connection over a VPN: one shared address (e.g. MDiag's 10.77.0.2) relays both the vehicle gateway
+ * (port 6801) and the head unit's SSH (port 22). The user types it in either box of the manual dialog; the empty box
+ * takes the other's value, so one address is enough. Returns (gateway, head unit); both null when nothing was typed.
+ */
+object RemoteConn {
+    fun effective(zgw: String, hu: String): Pair<String?, String?> {
+        val z = zgw.trim().ifEmpty { null }
+        val h = hu.trim().ifEmpty { null }
+        return (z ?: h) to (h ?: z)
+    }
+}
+
 object CarNetLogic {
     /** "192.168.0.13" -> "192.168.0": the /24 the phone is on, which is how the app tells that it is still on the vehicle's network. */
     fun subnetOf(ip: String): String = ip.substringBeforeLast('.', ip)
