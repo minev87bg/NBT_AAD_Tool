@@ -308,6 +308,10 @@ object CarDetector {
         return knownRefused to false
     }
 
+    /** The head unit's own address as it reports it through the gateway (works with SSH closed), or null. */
+    internal fun viaGateway(zgw: String): String? =
+        Hsfz.readHeadUnitIp(zgw)?.also { AppLog.i("Detect", "Head unit address from the gateway: ${it.ip} (netmask ${it.netmask}, gateway ${it.gateway})") }?.ip
+
     private val IPV4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 
     /** What the SSH of the head unit calls itself: the OpenSSH of QNX. A router or a dongle says something else (dropbear, ...). */
@@ -411,7 +415,11 @@ object CarDetector {
             ).also { AppLog.i("Detect", "Result: no vehicle (gateway $zgw, VIN $vin)") }
         }
         progress("Gateway found at $zgw. Looking for the head unit…")
-        val (hu, open) = findHeadUnit(nets, zgw)
+        var (hu, open) = findHeadUnit(nets, zgw)
+        if (!open) {
+            progress("No SSH. Asking the head unit for its address through the gateway…")
+            viaGateway(zgw)?.let { hu = it; open = sshOpen(it) }
+        }
         AppLog.i("Detect", "Result: gateway $zgw, VIN $vin, head unit $hu, SSH open $open")
         return DetectResult(zgwIp = zgw, vin = vin, huIp = hu, sshOpen = open)
     }
@@ -437,6 +445,15 @@ object CarDetector {
         if (hu != null) {
             AppLog.i("Detect", "Result (SSH only): head unit $hu, SSH open $open")
             return DetectResult(huIp = hu, sshOpen = open)
+        }
+        progress("No SSH answer. Asking the vehicle's gateway for the head unit's address…")
+        val ident = discoverZgw(nets)
+        if (ident != null) {
+            val ip = viaGateway(ident.ip)
+            if (ip != null) {
+                AppLog.i("Detect", "Result (SSH only): head unit $ip from the gateway ${ident.ip}")
+                return DetectResult(zgwIp = ident.ip, vin = ident.vin, huIp = ip, sshOpen = sshOpen(ip))
+            }
         }
         progress("No head unit found on this network. Looking for it as the vehicle's own WiFi router…")
         findHeadUnitOnRouter(nets, hints)?.let { r ->

@@ -325,6 +325,50 @@ object Hsfz {
      * What the reset got: [ok], a text for the person, and [unreachable] when not even a connection to the gateway could
      * be made (then nothing was sent, so trying again, possibly at another address, is safe).
      */
+    /** What the head unit reports for its own Ethernet interface (EDIABAS job STATUS_GET_IPCONFIG / STATUS_IP_CONFIGURATION). */
+    data class IpConfig(val ip: String, val netmask: String, val gateway: String)
+
+    /**
+     * Parses the answer to UDS `22 17 2A`: `62 17 2A <format> <ip:4> <netmask:4> <gateway:4>`, format 0 = IPv4
+     * (read from the NBT, NBT Evo and MGU description files, which all send the same request to ECU 0x63).
+     * Null for anything else (IPv6, too short, wrong echo, an unset 0.0.0.0 address).
+     */
+    fun parseIpConfig(resp: ByteArray): IpConfig? {
+        if (resp.size < 16) return null
+        if (resp[0] != 0x62.toByte() || resp[1] != 0x17.toByte() || resp[2] != 0x2A.toByte()) return null
+        if (resp[3].toInt() != 0) return null
+        fun at(o: Int) = (0 until 4).joinToString(".") { (resp[o + it].toInt() and 0xFF).toString() }
+        val ip = at(4)
+        if (ip == "0.0.0.0") return null
+        return IpConfig(ip, at(8), at(12))
+    }
+
+    /**
+     * Asks the head unit for its own IP address through the gateway (no SSH needed). The head unit often answers the
+     * first try with "requestOutOfRange" (7F 22 31) and only the next one with the data, so this tries up to [tries] times.
+     */
+    fun readHeadUnitIp(zgwIp: String, tries: Int = 4): IpConfig? {
+        repeat(tries) { n ->
+            try {
+                CodingSession(zgwIp).use { cs ->
+                    when (val o = cs.readDataByIdentifier(0x172A)) {
+                        is CodingSession.Outcome.Positive -> {
+                            val cfg = parseIpConfig(o.data)
+                            AppLog.d("HSFZ", "Head unit IP config (try ${n + 1}): ${cfg ?: "not usable"}")
+                            if (cfg != null) return cfg
+                        }
+                        is CodingSession.Outcome.Negative -> AppLog.d("HSFZ", "Head unit IP config (try ${n + 1}): rejected (0x%02X)".format(o.nrc))
+                        CodingSession.Outcome.NoResponse -> AppLog.d("HSFZ", "Head unit IP config (try ${n + 1}): no answer")
+                    }
+                }
+            } catch (e: Exception) {
+                AppLog.d("HSFZ", "Head unit IP config from $zgwIp failed: ${e.javaClass.simpleName}: ${e.message}")
+            }
+            try { Thread.sleep(400) } catch (_: InterruptedException) { return null }
+        }
+        return null
+    }
+
     class ResetResult(val ok: Boolean, val message: String, val unreachable: Boolean = false)
 
     /** Sends "ECU reset" to the head unit through the ZGW. No SSH needed. */
