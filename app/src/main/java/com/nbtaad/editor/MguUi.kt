@@ -69,6 +69,8 @@ fun HubMguScreen(vm: MainViewModel) {
         }
         Spacer(Modifier.height(12.dp))
 
+        DetectBar(vm, enabled = !mc.busy)
+        Spacer(Modifier.height(8.dp))
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text("Head unit status", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)

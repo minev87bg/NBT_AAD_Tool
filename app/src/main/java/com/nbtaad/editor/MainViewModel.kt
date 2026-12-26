@@ -836,6 +836,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 syncConnFields()
                 step(if (r.huIp != null) "Done: head unit ${r.huIp}" + (r.vin?.let { ", VIN $it" } ?: "") + if (r.sshOpen) ", SSH open." else ", SSH closed." else "Done: ${r.problem ?: "nothing found."}")
                 if (screen == Screen.JJ_AA) jjAa.readUnit()
+                if (screen == Screen.HUB_MGU) {
+                    // the MGU page's own address field (and the VIN profile) take what was found
+                    r.huIp?.let { mc.hostOverride = it }
+                    if (mc.vin.isBlank()) r.vin?.let { mc.vin = it }
+                }
             } catch (e: Exception) {
                 AppLog.e("Detect", "Detect HU failed", e)
                 feedbackError = true

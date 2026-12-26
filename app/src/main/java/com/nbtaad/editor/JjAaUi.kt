@@ -178,12 +178,12 @@ fun JjAaScreen(vm: MainViewModel) {
 
 // ---------------------------------------------------------------- current status
 
+/** DETECT with its live step log: searches WiFi, cable and VPN, shows every step, and fills the connection fields. */
 @Composable
-private fun JjUnitCard(vm: MainViewModel) {
-    val inst = vm.jjAa
+internal fun DetectBar(vm: MainViewModel, enabled: Boolean = true) {
     // DETECT sits above the card: it searches (broadcast, SSH sweep, the known gateway, the VPN) and fills the fields below
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = { vm.detectCarNow(showDialog = false) }, enabled = !vm.busy && !inst.working) {
+        Button(onClick = { vm.detectCarNow(showDialog = false) }, enabled = !vm.busy && enabled) {
             Text("DETECT", fontSize = 13.sp)
         }
         Spacer(Modifier.width(10.dp))
@@ -206,6 +206,12 @@ private fun JjUnitCard(vm: MainViewModel) {
             }
         }
     }
+}
+
+@Composable
+private fun JjUnitCard(vm: MainViewModel) {
+    val inst = vm.jjAa
+    DetectBar(vm, enabled = !inst.working)
     OutlinedCard(Modifier.fillMaxWidth().padding(top = 10.dp)) {
         Column(Modifier.padding(12.dp)) {
             Text("Connection", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
