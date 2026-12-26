@@ -37,7 +37,9 @@ import com.nbtaad.editor.install.ReleaseLogic
 import com.nbtaad.editor.install.RunKind
 import com.nbtaad.editor.install.RunState
 import com.nbtaad.editor.install.RunStatus
+import com.nbtaad.editor.net.AaRepo
 import com.nbtaad.editor.net.JjAa
+import com.nbtaad.editor.net.ValinetAa
 
 // =========================================================================
 // NBT Android Auto (original NBT) - JayJay3071's installer, in-app
@@ -90,9 +92,9 @@ fun JjAaScreen(vm: MainViewModel) {
                 Text("NBT Android Auto (original NBT)", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "JayJay3071's Android Auto / CarPlay package, for the OLDER, non-Evo NBT (2012/07-2015/09). This " +
-                        "app only reads the project's own release zip and pushes it over SSH, the same way its own " +
-                        "installer does - it never bundles or redistributes it.",
+                    "Android Auto / CarPlay for the OLDER, non-Evo NBT (2012/07-2015/09). Choose below whose package " +
+                        "to use. This app only reads the project's own release zip and pushes it over SSH, the same " +
+                        "way its own installer does - it never bundles or redistributes it.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -124,7 +126,19 @@ fun JjAaScreen(vm: MainViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
                 )
-                Text("Releases on JayJay3071's page", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                JjRepoTabs(inst)
+                Text(
+                    if (inst.repo == AaRepo.VALINET) {
+                        "valinet's installer: the project's most active line. It installs next to the old version " +
+                            "(slot A / B) and the head unit goes back to the old one if the new one does not start."
+                    } else {
+                        "JayJay3071's package: the original flat installer, no previous version kept."
+                    },
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 8.dp),
+                )
+                Text("Releases on ${inst.repo.label}'s page", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 if (inst.releasesBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
                 if (inst.releasesMessage.isNotEmpty()) {
                     Text(inst.releasesMessage, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
@@ -141,9 +155,9 @@ fun JjAaScreen(vm: MainViewModel) {
                 Text("Uninstall", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Removes the two folders this package uses, after stopping its processes. JayJay3071's own " +
-                        "installer keeps no previous version aside, so there is no \"go back\" for this package - " +
-                        "uninstalling and installing again is the only way back.",
+                    "Stops the Android Auto service and removes the package. valinet's package is removed by the head " +
+                        "unit itself at its next start; JayJay3071's flat package keeps no previous version, so " +
+                        "uninstalling and installing again is the only way back for it.",
                     fontSize = 12.sp,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -235,7 +249,22 @@ private fun JjUnitBody(u: JjAa.JjUnitStatus) {
         Text("Not installed: neither folder this package uses was found.", fontSize = 13.sp, color = soft)
         return
     }
-    Text(
+    val sl = u.slots
+    if (sl != null) {
+        Text(
+            "valinet's package",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        fun slotLine(id: String, v: String?) = "Slot ${id.uppercase()}: ${v ?: "empty"}" +
+            (if (sl.running == id) "  (running)" else "") + (if (sl.selected == id && sl.running != id) "  (starts next)" else "")
+        Text(slotLine("a", sl.versionA), fontSize = 14.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 4.dp))
+        Text(slotLine("b", sl.versionB), fontSize = 14.sp, fontFamily = FontFamily.Monospace)
+        if (sl.updateWaiting) {
+            Text("An update or uninstall is waiting for the next start of the head unit.", fontSize = 12.sp, color = Amber, modifier = Modifier.padding(top = 4.dp))
+        }
+        if (sl.srm) Text("SRM guard installed.", fontSize = 12.sp, color = soft)
+    } else Text(
         u.version ?: "installed, but no VERSION file (an install from before this app?)",
         fontSize = if (u.version != null) 18.sp else 13.sp,
         fontWeight = FontWeight.SemiBold,
@@ -359,6 +388,20 @@ private fun jjInfoText(r: ReleaseInfo, asset: AssetInfo?): String = buildString 
 }
 
 @Composable
+private fun JjRepoTabs(inst: JjAaController) {
+    val repos = AaRepo.entries
+    TabRow(selectedTabIndex = repos.indexOf(inst.repo).coerceAtLeast(0)) {
+        for (r in repos) {
+            Tab(
+                selected = inst.repo == r,
+                onClick = { inst.chooseRepo(r) },
+                text = { Text(if (r == AaRepo.VALINET) "valinet (newest)" else "JayJay3071", fontSize = 13.sp) },
+            )
+        }
+    }
+}
+
+@Composable
 private fun JjReleaseRow(inst: JjAaController, r: ReleaseInfo) {
     var info by remember { mutableStateOf(false) }
     val asset = remember(r) { JjAa.payloadAsset(r) }
@@ -407,7 +450,7 @@ private fun JjPackageCard(inst: JjAaController, v: JjPackageView) {
             Text("Chosen: ${v.title}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             if (v.fromProject) {
                 Text(
-                    "From JayJay3071's Releases page" + if (v.prerelease) " (pre-release: a test build)" else "",
+                    "From ${v.repoLabel}'s Releases page" + if (v.prerelease) " (pre-release: a test build)" else "",
                     fontSize = 12.sp,
                     color = if (v.prerelease) Amber else JjYellow,
                 )
@@ -447,16 +490,22 @@ private fun JjPackageCard(inst: JjAaController, v: JjPackageView) {
 private fun JjPlanDialog(inst: JjAaController, v: JjPackageView) {
     var showInfo by remember { mutableStateOf(false) }
     val ready = v.fromProject || inst.trusted
-    val details = "Writes ${v.payload.manifest.entries.size} files under ${JjAa.RT_DIR} and ${JjAa.PLUGIN_DIR}, each " +
-        "uploaded under a temporary name, read back and checked, then renamed into place - the same atomic write " +
-        "the project's own installer does."
+    val details = if (v.slots) {
+        "Stages the whole package under ${ValinetAa.UPDATE_DIR} (each file under a temporary name, checked, then " +
+            "renamed), swaps the small loader into ${ValinetAa.PLUGIN_DIR}, and writes the request last. At the next " +
+            "start the head unit puts the package into the slot that was not running and keeps the other as the way back."
+    } else {
+        "Writes ${v.payload.manifest.entries.size} files under ${JjAa.RT_DIR} and ${JjAa.PLUGIN_DIR}, each " +
+            "uploaded under a temporary name, read back and checked, then renamed into place - the same atomic write " +
+            "the project's own installer does."
+    }
     AlertDialog(
         onDismissRequest = { inst.askInstall = false },
         title = { Text("Install on the head unit?") },
         text = {
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
                 Text(
-                    (if (v.fromProject) "From JayJay3071's Releases page: " else "From your phone: ") +
+                    (if (v.fromProject) "From ${v.repoLabel}'s Releases page: " else "From your phone: ") +
                         v.title + " (${v.payload.manifest.version})",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -469,15 +518,44 @@ private fun JjPlanDialog(inst: JjAaController, v: JjPackageView) {
                         if (showInfo) InfoBalloon("What happens", details, mono = false) { showInfo = false }
                     }
                 }
-                Text(
-                    "There is no previous version kept: this package has no \"go back\" the way NBT-AAD's install does.",
-                    fontSize = 12.sp,
-                    color = Amber,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
+                if (v.slots) {
+                    Text("Slot", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        for ((id, label) in listOf("auto" to "Not running", "a" to "A", "b" to "B")) {
+                            FilterChip(
+                                selected = inst.slot == id,
+                                onClick = { inst.slot = id },
+                                label = { Text(label, fontSize = 12.sp) },
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        Checkbox(checked = inst.srm, onCheckedChange = { inst.srm = it })
+                        Text(
+                            "Install with SRM: only when REMOTE_HMI and TERMINAL_UI are not coded in the head unit. " +
+                                "It replaces /var/opt/sys/srm.cfg.",
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+                    Text(
+                        "The version that is there stays in its slot; if the new one does not run for 2 minutes the head unit starts the other.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                } else {
+                    Text(
+                        "There is no previous version kept: this package has no \"go back\" the way NBT-AAD's install does.",
+                        fontSize = 12.sp,
+                        color = Amber,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 if (!v.fromProject) {
                     Text(
-                        "This file is not from JayJay3071's Releases page. The app can check that it is a package " +
+                        "This file is not from the project's Releases page. The app can check that it is a package " +
                             "for the head unit, but not that it is safe.",
                         fontSize = 12.sp,
                         color = Red,
@@ -507,7 +585,11 @@ private fun JjUninstallDialog(inst: JjAaController) {
         title = { Text("Uninstall Android Auto?") },
         text = {
             Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
-                Text("This stops the Android Auto service, then removes:", fontSize = 13.sp)
+                Text(
+                    "This stops the Android Auto service, then removes it. With valinet's package the head unit does it " +
+                        "at its next start (both slots and the loader); the older flat package is removed now:",
+                    fontSize = 13.sp,
+                )
                 Text(JjAa.RT_DIR, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 6.dp))
                 Text(JjAa.PLUGIN_DIR, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 Text(
@@ -569,7 +651,9 @@ private fun JjRunDialog(inst: JjAaController, d: RunState) {
                         Text(d.headline, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = JjYellow)
                         for (m in d.notes) Text(m, fontSize = 12.sp, color = Amber, modifier = Modifier.padding(top = 4.dp))
                         Text(
-                            if (d.kind == RunKind.UNINSTALL) {
+                            if (inst.lastSlots) {
+                                "Restart the head unit: it puts the change in place at its start. Then hold BACK for the CarPlay / Android Auto screen."
+                            } else if (d.kind == RunKind.UNINSTALL) {
                                 "Restart iDrive: the Android Auto entry leaves the Media/Radio menu then."
                             } else {
                                 "Restart iDrive, then Multimedia -> Android Auto / CarPlay."
@@ -579,6 +663,14 @@ private fun JjRunDialog(inst: JjAaController, d: RunState) {
                         )
                     }
                     RunStatus.FAIL -> Text(d.headline, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Red)
+                }
+                if (ok && inst.lastSlots) {
+                    OutlinedButton(
+                        onClick = { inst.restartUnit() },
+                        enabled = inst.restartMessage != "Restarting…",
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    ) { Text("RESTART THE HEAD UNIT NOW") }
+                    inst.restartMessage?.let { Text(it, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
                 }
                 if (d.status != RunStatus.RUNNING) {
                     TextButton(onClick = { showLog = !showLog }, contentPadding = PaddingValues(vertical = 4.dp)) {
@@ -600,7 +692,7 @@ private fun JjCreditsDialog(inst: JjAaController) {
         title = { Text("Credits and licence") },
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                Text(JjAa.CREDITS, fontSize = 12.sp)
+                Text(if (inst.repo == AaRepo.VALINET || inst.view?.slots == true) ValinetAa.CREDITS + "\n\n" + JjAa.CREDITS else JjAa.CREDITS, fontSize = 12.sp)
                 inst.view?.payload?.permissionText?.let {
                     Spacer(Modifier.height(10.dp))
                     Text("Permission text from the package:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -609,6 +701,6 @@ private fun JjCreditsDialog(inst: JjAaController) {
             }
         },
         confirmButton = { TextButton(onClick = { inst.showCredits = false }) { Text("Close") } },
-        dismissButton = { TextButton(onClick = { uri.openUri(JjAa.PROJECT_URL) }) { Text("Open the project") } },
+        dismissButton = { TextButton(onClick = { uri.openUri(if (inst.repo == AaRepo.VALINET) AaRepo.VALINET.projectUrl else JjAa.PROJECT_URL) }) { Text("Open the project") } },
     )
 }

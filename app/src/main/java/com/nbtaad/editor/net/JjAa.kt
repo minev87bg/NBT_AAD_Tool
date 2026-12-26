@@ -70,7 +70,7 @@ object JjAa {
     // ---- payload: the official release zip, read and checked, never bundled by this app ----
 
     data class ManifestEntry(val source: String, val target: String, val mode: String, val size: Long, val sha256: String)
-    data class Manifest(val version: String, val entries: List<ManifestEntry>)
+    data class Manifest(val version: String, val entries: List<ManifestEntry>, val layout: String = "")
 
     /** A verified payload: the manifest, and every file it lists, by its manifest "source" name. */
     class Payload(val manifest: Manifest, val files: Map<String, ByteArray>) {
@@ -136,6 +136,7 @@ object JjAa {
             throw PayloadError("payload/manifest.json is not valid JSON.")
         }
         val version = manifestObj.optString("version", "?")
+        val layout = manifestObj.optString("layout", "")
         val filesArr = manifestObj.optJSONArray("files")
             ?: throw PayloadError("payload/manifest.json has no \"files\" list.")
         val parsed = ArrayList<ManifestEntry>()
@@ -159,14 +160,14 @@ object JjAa {
             parsed += ManifestEntry(source, target, mode, data.size.toLong(), sha256)
         }
         AppLog.i("JjAa", "Payload $version: ${parsed.size} files, ${entries.size} zip entries read")
-        return Payload(Manifest(version, parsed), files)
+        return Payload(Manifest(version, parsed, layout), files)
     }
 
     // ---- SSH protocol: exec channels only (no reliable SFTP on this head unit either) ----
 
     /** Writes [data] to [target] atomically: target.tmp, verifies exact byte count on the head unit (avoiding a
      * full reverse transfer over SSH), then chmod + rename in the same command. Throws if anything fails. */
-    private fun SshSession.putAtomic(data: ByteArray, target: String, mode: String) {
+    internal fun SshSession.putAtomic(data: ByteArray, target: String, mode: String) {
         val tmp = "$target.tmp"
         val timeout = 30_000L + data.size / 4
         val w = exec("cat > '$tmp'", stdin = data, timeoutMs = timeout)
@@ -187,10 +188,17 @@ object JjAa {
 
     class PreflightError(message: String) : IOException(message)
 
+    /** For [ValinetAa]: the same atomic write. */
+    fun putFile(ssh: SshSession, data: ByteArray, target: String, mode: String) = ssh.putAtomic(data, target, mode)
+
     /** What is on the head unit now: the version this app (or the project's own installer) last wrote to VERSION,
      * and whether the two folders this package uses are there. Nothing here needs the manifest - it is a plain
      * read, safe to do any time. */
-    class JjUnitStatus(val version: String?, val rtDirExists: Boolean, val pluginDirExists: Boolean, val disabled: Boolean) {
+    class JjUnitStatus(
+        val version: String?, val rtDirExists: Boolean, val pluginDirExists: Boolean, val disabled: Boolean,
+        /** Set when the head unit has valinet's slot layout (see [ValinetAa]). */
+        val slots: ValinetAa.SlotStatus? = null,
+    ) {
         val looksInstalled: Boolean get() = rtDirExists || pluginDirExists
     }
 
@@ -204,14 +212,15 @@ object JjAa {
                 ssh.exec("cat '$RT_DIR/VERSION'").takeIf { it.exit == 0 }?.text?.trim()?.ifEmpty { null }
             } else null
             val disabled = rtExists && ssh.exec("test -f '$RT_DIR/disabled'").exit == 0
-            JjUnitStatus(version, rtExists, pluginExists, disabled)
+            val slots = if (rtExists) try { ValinetAa.readSlots(ssh) } catch (_: Exception) { null } else null
+            JjUnitStatus(version, rtExists, pluginExists, disabled, slots)
         }
 
     private class Check(val cmd: String, val what: String, val required: Boolean)
 
     /** Confirms this is really the original NBT (and not NBT Evo, or anything else) before a single file is
      * written - the same checks nbt_aa_installer.py's own preflight() makes. Refuses rather than guesses. */
-    private fun preflight(ssh: SshSession, log: (String) -> Unit) {
+    internal fun preflight(ssh: SshSession, log: (String) -> Unit) {
         val uname = ssh.exec("uname -s; uname -m; uname -r", timeoutMs = 10_000)
         val info = uname.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         log("System: ${info.joinToString(" ").ifEmpty { "no answer" }}")
@@ -338,6 +347,9 @@ object JjAa {
         port: Int = SshConfig.PORT,
         findGateway: () -> String? = { null },
     ): Outcome {
+        if (ValinetAa.isSlotsPackage(payload)) {
+            throw PayloadError("This package is made for the slot installer, not for this flat one.")
+        }
         rep.say("Logging in to $host${if (port != SshConfig.PORT) ":$port" else ""}…", Level.INFO)
         return SshSession(host, password, port = port).use { ssh ->
             rep.say("Logged in.", Level.INFO)

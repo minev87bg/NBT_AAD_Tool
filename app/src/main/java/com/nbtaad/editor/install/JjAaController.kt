@@ -7,7 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.nbtaad.editor.log.AppLog
 import com.nbtaad.editor.net.CarDetector
+import com.nbtaad.editor.net.AaRepo
 import com.nbtaad.editor.net.JjAa
+import com.nbtaad.editor.net.ValinetAa
 import com.nbtaad.editor.net.Online
 import com.nbtaad.editor.net.SshConfig
 import com.nbtaad.editor.net.friendlyError
@@ -28,7 +30,13 @@ class JjPackageView(
     val pageUrl: String? = null,
     /** Set when this came from the shelf (kept on the phone): marked as installed after a good install. */
     val shelfId: String? = null,
+    /** The project the file came from (a file from the phone has none). */
+    val repo: AaRepo? = null,
 ) {
+    /** valinet's slot package: installed by staging and a request, not file by file ([ValinetAa]). */
+    val slots: Boolean get() = ValinetAa.isSlotsPackage(payload)
+    val repoLabel: String get() = repo?.label ?: if (slots) AaRepo.VALINET.label else AaRepo.JAYJAY.label
+
     /** A file JayJay3071 published on the project's own Releases page. A phone file is the person's own responsibility. */
     val fromProject: Boolean get() = source == JjSourceKind.RELEASE
 }
@@ -56,6 +64,18 @@ class JjAaController(
     // files kept on the phone (see JjShelfStore)
     private val shelfStore = JjShelfStore(ctx)
     var shelf by mutableStateOf<List<JjShelfItem>>(emptyList()); private set
+
+    // which project's releases are listed (valinet's is the more active one, so it is the default); remembered
+    private val prefs = ctx.getSharedPreferences("jjaa", Context.MODE_PRIVATE)
+    var repo by mutableStateOf(
+        AaRepo.entries.firstOrNull { it.name == prefs.getString("repo", null) } ?: AaRepo.VALINET,
+    ); private set
+    private var releasesGen = 0
+
+    /** Slot for valinet's installer: "auto" (the one not running), "a" or "b". */
+    var slot by mutableStateOf("auto")
+    /** valinet's "Install with SRM": for a head unit without REMOTE_HMI / TERMINAL_UI coded. */
+    var srm by mutableStateOf(false)
 
     // the project's releases
     var releases by mutableStateOf<List<ReleaseInfo>?>(null); private set
@@ -124,21 +144,36 @@ class JjAaController(
 
     // ---------------- the project's releases ----------------
 
+    /** Switches to the other project: its releases are listed from now on. */
+    fun chooseRepo(r: AaRepo) {
+        if (r == repo) return
+        repo = r
+        prefs.edit().putString("repo", r.name).apply()
+        releases = null
+        releasesMessage = ""
+        releasesBusy = false
+        loadReleases()
+    }
+
     fun loadReleases() {
         if (releasesBusy) return
+        val mine = repo
+        val gen = ++releasesGen
         releasesBusy = true
         releasesMessage = "Loading the releases from GitHub…"
         scope.launch(Dispatchers.IO) {
             try {
-                val all = JjAa.releases(ctx).filter { JjAa.payloadAsset(it) != null }
+                val all = ReleasesApi.listFrom(ctx, mine.releasesUrl).filter { JjAa.payloadAsset(it) != null }
+                if (gen != releasesGen) return@launch
                 releases = all
                 releasesMessage = if (all.isEmpty()) "No release with a file this app can read was found." else ""
-                AppLog.i("JjAa", "${all.size} release(s) from ${JjAa.PROJECT_URL}")
+                AppLog.i("JjAa", "${all.size} release(s) from ${mine.projectUrl}")
             } catch (e: Exception) {
+                if (gen != releasesGen) return@launch
                 AppLog.w("JjAa", "Loading the releases failed: ${e.javaClass.simpleName}: ${e.message}")
                 releasesMessage = "Could not load the releases: ${Online.describe(e)}"
             } finally {
-                releasesBusy = false
+                if (gen == releasesGen) releasesBusy = false
             }
         }
     }
@@ -165,7 +200,7 @@ class JjAaController(
                 }
                 prepMessage = "Checking the file…"
                 val payload = JjAa.parsePayloadZip(bytes)
-                view = JjPackageView(payload, JjSourceKind.RELEASE, r.tag, r.prerelease, r.pageUrl.ifBlank { null })
+                view = JjPackageView(payload, JjSourceKind.RELEASE, r.tag, r.prerelease, r.pageUrl.ifBlank { null }, repo = repo)
                 prepMessage = ""
                 AppLog.i("JjAa", "Prepared ${r.tag}: version ${payload.manifest.version}, ${payload.manifest.entries.size} files")
                 try {
@@ -249,6 +284,7 @@ class JjAaController(
                         item.name,
                         pageUrl = item.pageUrl,
                         shelfId = item.id,
+                        repo = if (item.fromRelease) AaRepo.fromUrl(item.sourceUrl ?: item.pageUrl) else null,
                     )
                     prepMessage = ""
                 }
@@ -375,9 +411,18 @@ class JjAaController(
         AppLog.i("JjAa", "Install started: ${v.title} (${v.payload.manifest.version}), from ${v.source}")
         scope.launch(Dispatchers.IO) {
             try {
-                val out = JjAa.install(h, pw, v.payload, reporter(), port = port, findGateway = ::findGateway)
-                val headline = "Installed version ${out.version} (${out.filesWritten} files)."
-                finish(RunStatus.OK, headline, listOfNotNull(out.gatewayNote))
+                lastSlots = v.slots
+                restartMessage = null
+                if (v.slots) {
+                    val out = ValinetAa.install(h, pw, v.payload, reporter(), port = port, slot = slot, srm = srm)
+                    val note = if (out.srm) "Installed with SRM: version ${out.version}, staged for the next start." else
+                        "Staged version ${out.version} (${out.filesStaged} files): restart the head unit to put it in place."
+                    finish(RunStatus.OK, note, listOf("After the first start leave the ignition on for 2 minutes: the new version checks itself."))
+                } else {
+                    val out = JjAa.install(h, pw, v.payload, reporter(), port = port, findGateway = ::findGateway)
+                    val headline = "Installed version ${out.version} (${out.filesWritten} files)."
+                    finish(RunStatus.OK, headline, listOfNotNull(out.gatewayNote))
+                }
                 v.shelfId?.let {
                     try {
                         shelfStore.markInstalled(it)
@@ -411,9 +456,22 @@ class JjAaController(
         AppLog.i("JjAa", "Uninstall started")
         scope.launch(Dispatchers.IO) {
             try {
-                val notRemoved = JjAa.uninstall(h, pw, reporter(), port)
-                val headline = if (notRemoved.isEmpty()) "Android Auto was removed from the head unit." else "Removed, but could not remove: ${notRemoved.joinToString(", ")}"
-                finish(if (notRemoved.isEmpty()) RunStatus.OK else RunStatus.FAIL, headline)
+                val slotsUnit = try { JjAa.status(h, pw, port).slots != null } catch (_: Exception) { false }
+                lastSlots = slotsUnit
+                restartMessage = null
+                if (slotsUnit) {
+                    val o = ValinetAa.uninstall(h, pw, reporter(), port)
+                    val headline = when {
+                        o.queued -> "Uninstall queued: restart the head unit and it removes Android Auto."
+                        o.notRemoved.isEmpty() -> "Android Auto was removed from the head unit."
+                        else -> "Removed, but could not remove: ${o.notRemoved.joinToString(", ")}"
+                    }
+                    finish(if (o.notRemoved.isEmpty()) RunStatus.OK else RunStatus.FAIL, headline)
+                } else {
+                    val notRemoved = JjAa.uninstall(h, pw, reporter(), port)
+                    val headline = if (notRemoved.isEmpty()) "Android Auto was removed from the head unit." else "Removed, but could not remove: ${notRemoved.joinToString(", ")}"
+                    finish(if (notRemoved.isEmpty()) RunStatus.OK else RunStatus.FAIL, headline)
+                }
                 unit = null
             } catch (e: Exception) {
                 AppLog.e("JjAa", "Uninstall failed", e)
@@ -423,10 +481,32 @@ class JjAaController(
         }
     }
 
+    var restartMessage by mutableStateOf<String?>(null); private set
+    /** The last run used valinet's slot way (a restart is what puts the result in place). */
+    var lastSlots by mutableStateOf(false); private set
+
+    /** Restarts the head unit through the package's own nbt_reset (valinet's "Reboot head unit"). */
+    fun restartUnit() {
+        if (restartMessage == "Restarting…") return
+        restartMessage = "Restarting…"
+        val (h, port) = effectiveHostPort
+        val pw = password
+        scope.launch(Dispatchers.IO) {
+            restartMessage = try {
+                if (ValinetAa.reboot(h, pw, port)) "Restart sent: the head unit is starting again." else
+                    "This package has no nbt_reset yet. Restart the head unit with Prepare headunit's reset, or hold the power button for 30 s."
+            } catch (e: Exception) {
+                AppLog.w("JjAa", "Restart failed: ${e.javaClass.simpleName}: ${e.message}")
+                "Could not restart: ${friendlyError(e)}"
+            }
+        }
+    }
+
     /** Closes the result and looks at the head unit again (the new CHECK). */
     fun closeRun() {
         if (job?.status == RunStatus.RUNNING) return
         job = null
+        restartMessage = null
         readUnit()
     }
 }
