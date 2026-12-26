@@ -42,6 +42,7 @@ import com.nbtaad.editor.net.CarWifi
 import com.nbtaad.editor.net.DongleWifi
 import com.nbtaad.editor.net.WifiNames
 import com.nbtaad.editor.net.CatalogSync
+import com.nbtaad.editor.net.CarCandidate
 import com.nbtaad.editor.net.DetectResult
 import com.nbtaad.editor.net.EnvRemote
 import com.nbtaad.editor.net.Hsfz
@@ -441,6 +442,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     var resetNote by mutableStateOf<String?>(null)
 
+    // ---- the connection card (NBT1 install page): the two address fields, the VPN tick, the live search log, the chooser ----
+    var connZgw by mutableStateOf("")
+    var connHu by mutableStateOf("")
+    var connVpn by mutableStateOf(false)
+    /** What the search is doing right now, newest last (the card shows the tail). Cleared when a new search starts. */
+    var detectLog by mutableStateOf<List<String>>(emptyList()); private set
+
+    /** The cars that answered when more than one did, waiting for the person's pick (null: no question open). */
+    var carChoice by mutableStateOf<List<CarCandidate>?>(null); private set
+    private var carChoiceFuture: java.util.concurrent.CompletableFuture<CarCandidate?>? = null
+    private val connPrefs get() = ctx.getSharedPreferences("conn", android.content.Context.MODE_PRIVATE)
+
+    private fun step(msg: String) {
+        AppLog.i("Detect", msg)
+        detectLog = (detectLog + msg.replace('\n', ' ')).takeLast(40)
+    }
+
+    /** Several cars answered: the one used last time (by VIN) is taken; otherwise the person is asked (this waits, off the main thread). */
+    private fun chooseCar(cands: List<CarCandidate>): CarCandidate? {
+        val last = connPrefs.getString("lastVin", null)
+        cands.firstOrNull { last != null && it.vin == last }?.let {
+            step("${cands.size} cars found; taking the one used last time (VIN ${it.vin}).")
+            return it
+        }
+        step("${cands.size} cars found. Waiting for your choice…")
+        val f = java.util.concurrent.CompletableFuture<CarCandidate?>()
+        carChoiceFuture = f
+        carChoice = cands
+        return try {
+            f.get(300, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: Exception) {
+            null
+        } finally {
+            carChoice = null
+            carChoiceFuture = null
+        }
+    }
+
+    /** The chooser's answer (null: cancelled). */
+    fun pickCar(c: CarCandidate?) {
+        if (c?.vin != null) connPrefs.edit().putString("lastVin", c.vin).apply()
+        carChoiceFuture?.complete(c)
+    }
+
+    /** Forget which car was used last, so the chooser asks again. */
+    fun forgetLastCar() {
+        connPrefs.edit().remove("lastVin").apply()
+    }
+
+    /** The two fields and the tick show what the last search found (or what was typed). */
+    private fun syncConnFields() {
+        connZgw = detect.zgw ?: ""
+        connHu = if (detect.hu != null && detect.hu == detect.zgw) "" else (detect.hu ?: "")
+        connVpn = NetworkBinder.remoteMode
+    }
+
     var askDraft by mutableStateOf(false)
     var manualDialog by mutableStateOf(false)
     /** The manual dialog's "remote connection over a VPN" tick (MDiag sharing, or any VPN app): remembered between opens. */
@@ -714,15 +771,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun detectCar(progress: (String) -> Unit): DetectResult {
         if (NetworkBinder.remoteMode) return remoteResult()
-        val r = CarDetector.detect(netHints(), progress)
-        if (r.zgwIp != null || (r.huIp != null && r.sshOpen)) return r
+        val r = CarDetector.detect(netHints(), ::chooseCar) { step(it); progress(it) }
+        if (r.zgwIp != null || (r.huIp != null && r.sshOpen) || r.problem == "No car was chosen.") return r
         return vpnResult(progress) ?: r
     }
 
     /** SSH only, no gateway: what every page besides Prepare headunit looks for (see [rescanForHost]). */
     private fun detectCarSsh(progress: (String) -> Unit): DetectResult {
-        val r = CarDetector.detectSsh(netHints(), progress)
+        val r = CarDetector.detectSsh(netHints(), detect.zgw, detect.vin, ::chooseCar) { step(it); progress(it) }
         if (r.huIp != null && r.sshOpen) return r
+        if (r.problem == "No car was chosen.") return r
         return vpnResult(progress) ?: r
     }
 
@@ -740,35 +798,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun vpnResult(progress: (String) -> Unit): DetectResult? {
         if (CarDetector.vpnNetworks().isEmpty()) return null
         NetworkBinder.unbind(ctx) // a bound WiFi would send the packets around the VPN
-        val v = CarDetector.detectVpn(progress)
-        if (v != null) NetworkBinder.remoteMode = true else NetworkBinder.bindToLocalNetwork(ctx)
-        return v
+        val known = listOfNotNull(detect.zgw, detect.hu, connPrefs.getString("lastVpnAddr", null)).map { it.substringBefore(':') }.distinct()
+        val cars = CarDetector.findVpnCars(known) { step(it); progress(it) }
+        val pick = when {
+            cars.isEmpty() -> null
+            cars.size == 1 -> cars[0]
+            else -> chooseCar(cars)
+        }
+        if (pick == null) {
+            NetworkBinder.bindToLocalNetwork(ctx)
+            return if (cars.size > 1) DetectResult(problem = "No car was chosen.") else null
+        }
+        NetworkBinder.remoteMode = true
+        val hu = pick.hu ?: pick.zgw
+        if (hu != null) connPrefs.edit().putString("lastVpnAddr", hu).apply()
+        if (pick.vin != null) connPrefs.edit().putString("lastVin", pick.vin).apply()
+        val open = hu != null && CarDetector.sshOpen(hu)
+        return DetectResult(zgwIp = pick.zgw, vin = pick.vin, huIp = hu, sshOpen = open, viaVpn = true)
     }
 
     /** Global "Detect HU" from the 3-dot menu: clears any manual override on NBT1, re-scans the car and refreshes
      *  the current NBT1 status if that screen is open. */
-fun detectCarNow() {
+    fun detectCarNow(showDialog: Boolean = true) {
         jjAa.hostOverride = ""
-        connectionStatusDialog = true // Отваря диалога веднага
+        if (showDialog) connectionStatusDialog = true
         if (busy) return
         busy = true
         feedbackError = false
         feedback = "Detecting head unit…"
+        detectLog = emptyList()
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 NetworkBinder.remoteMode = false
                 NetworkBinder.bindToLocalNetwork(ctx)
                 val r = detectCar { feedback = it }
                 applyResult(r)
-                // Ако е намерен IP адрес, го попълваме в полето на NBT1
-                if (!r.huIp.isNullOrBlank()) {
-                    jjAa.hostOverride = r.huIp
-                }
+                syncConnFields()
+                step(if (r.huIp != null) "Done: head unit ${r.huIp}" + (r.vin?.let { ", VIN $it" } ?: "") + if (r.sshOpen) ", SSH open." else ", SSH closed." else "Done: ${r.problem ?: "nothing found."}")
                 if (screen == Screen.JJ_AA) jjAa.readUnit()
             } catch (e: Exception) {
                 AppLog.e("Detect", "Detect HU failed", e)
                 feedbackError = true
                 feedback = "Detection failed: ${friendlyError(e)}"
+                step(feedback)
             } finally {
                 busy = false
             }
@@ -925,8 +997,9 @@ fun detectCarNow() {
         }
     }
 
-    fun setManual(zgwText: String, huText: String, remote: Boolean = false) {
+    fun setManual(zgwText: String, huText: String, remote: Boolean = false, onDone: (() -> Unit)? = null) {
         manualDialog = false
+        detectLog = emptyList()
         manualRemote = remote
         pollJob?.cancel()
         resetting = false
@@ -940,10 +1013,14 @@ fun detectCarNow() {
                 NetworkBinder.bindToLocalNetwork(ctx)
                 val (z, h) = if (remote) RemoteConn.effective(zgwText, huText)
                     else zgwText.trim().ifEmpty { null } to huText.trim().ifEmpty { null }
-                AppLog.i("Detect", (if (remote) "Remote (VPN) addresses: " else "Manual addresses: ") + "gateway $z, head unit $h")
+                step((if (remote) "Remote (VPN) addresses: " else "Manual addresses: ") + "gateway ${z ?: "none"}, head unit ${h ?: "none"}")
+                if (z != null) step("Asking $z for a VIN…")
                 val vin = z?.let { Hsfz.readVin(it) }
                 val ssh = h?.let { val (host, port) = parseHostPort(it, CarDetector.SSH_PORT); CarDetector.sshOpenAt(host, port) } ?: false
+                if (z != null) step(if (vin != null) "VIN $vin" else "No VIN from $z.")
+                if (h != null) step(if (ssh) "SSH is open on $h." else "SSH is closed on $h.")
                 detect = DetectState(z != null || h != null, z, h, vin, ssh)
+                if (remote && h != null && ssh) connPrefs.edit().putString("lastVpnAddr", h).apply()
                 feedbackError = h != null && !ssh
                 feedback = when {
                     h != null && ssh -> if (remote) "SSH is open on $h over the VPN." else "SSH is open on $h."
@@ -957,6 +1034,7 @@ fun detectCarNow() {
                 feedback = "Check failed: ${friendlyError(e)}"
             } finally {
                 busy = false
+                onDone?.invoke()
             }
         }
     }
@@ -1607,8 +1685,9 @@ fun detectCarNow() {
             return if (open) hu else null
         }
         AppLog.i("Detect", if (detect.hu == null) "Looking for the head unit (none known yet)" else "Looking for the head unit again (no SSH connection)")
-        val r = detectCarSsh { AppLog.i("Detect", it) }
+        val r = detectCarSsh { }
         applyResult(r)
+        if (detect.hu != null) syncConnFields()
         val host = if (r.sshOpen) r.huIp else null
         scanProblem = if (host != null) null else feedback
         return host

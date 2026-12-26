@@ -101,7 +101,7 @@ fun JjAaScreen(vm: MainViewModel) {
                 TextButton(onClick = { inst.showCredits = true }, contentPadding = PaddingValues(0.dp)) {
                     Text("Credits and licence", fontSize = 12.sp)
                 }
-                JjUnitCard(inst)
+                JjUnitCard(vm)
             }
         }
         if (inst.prepBusy || inst.prepMessage.isNotEmpty()) {
@@ -179,7 +179,57 @@ fun JjAaScreen(vm: MainViewModel) {
 // ---------------------------------------------------------------- current status
 
 @Composable
-private fun JjUnitCard(inst: JjAaController) {
+private fun JjUnitCard(vm: MainViewModel) {
+    val inst = vm.jjAa
+    // DETECT sits above the card: it searches (broadcast, SSH sweep, the known gateway, the VPN) and fills the fields below
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = { vm.detectCarNow(showDialog = false) }, enabled = !vm.busy && !inst.working) {
+            Text("DETECT", fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            if (vm.busy) vm.feedback else if (vm.detect.carFound) "Found: ${vm.detect.hu ?: vm.detect.zgw}" + (vm.detect.vin?.let { "  ·  VIN $it" } ?: "") else "Looks for the car on WiFi, cable and VPN",
+            fontSize = 12.sp, modifier = Modifier.weight(1f),
+            color = if (vm.feedbackError && !vm.busy) Red else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+    if (vm.detectLog.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+            val tail = vm.detectLog.takeLast(8)
+            tail.forEachIndexed { i, line ->
+                val last = i == tail.lastIndex && vm.busy
+                Text(
+                    (if (last) "› " else "✓ ") + line, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                    color = if (last) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    OutlinedCard(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Connection", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(
+                value = vm.connZgw, onValueChange = { vm.connZgw = it },
+                label = { Text(if (vm.connVpn) "Shared address / gateway (ZGW)" else "Gateway address (ZGW)") },
+                singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
+            OutlinedTextField(
+                value = vm.connHu, onValueChange = { vm.connHu = it },
+                label = { Text("Head unit address (or address:port)") },
+                placeholder = { Text(if (vm.connVpn) "empty = same as above" else vm.detect.hu ?: "found by DETECT") },
+                singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
+            Row(Modifier.clickable { vm.connVpn = !vm.connVpn }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = vm.connVpn, onCheckedChange = { vm.connVpn = it })
+                Text("Remote connection over a VPN", fontSize = 13.sp)
+            }
+            Text(
+                "Leave both empty and press DETECT to search. Typed addresses are used by CHECK.",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
     OutlinedCard(Modifier.fillMaxWidth().padding(top = 10.dp)) {
         Column(Modifier.padding(12.dp)) {
             Text("Current status", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -195,15 +245,6 @@ private fun JjUnitCard(inst: JjAaController) {
             }
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
-                value = inst.hostOverride,
-                onValueChange = { inst.hostOverride = it },
-                label = { Text("Head unit address (or address:port)") },
-                placeholder = { Text(inst.effectiveHost) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
                 value = inst.password,
                 onValueChange = { inst.password = it },
                 label = { Text("Root password") },
@@ -211,7 +252,14 @@ private fun JjUnitCard(inst: JjAaController) {
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(Modifier.padding(top = 8.dp)) {
-                OutlinedButton(onClick = { inst.readUnit() }, enabled = !inst.working) { Text("CHECK", fontSize = 12.sp) }
+                OutlinedButton(
+                    onClick = {
+                        val typed = vm.connZgw.isNotBlank() || vm.connHu.isNotBlank()
+                        if (typed) vm.setManual(vm.connZgw, vm.connHu, vm.connVpn) { inst.hostOverride = ""; inst.readUnit() }
+                        else inst.readUnit()
+                    },
+                    enabled = !inst.working && !vm.busy,
+                ) { Text("CHECK", fontSize = 12.sp) }
                 Spacer(Modifier.width(8.dp))
                 OutlinedButton(
                     onClick = { inst.diagnose() },

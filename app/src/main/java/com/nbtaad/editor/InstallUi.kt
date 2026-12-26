@@ -65,6 +65,7 @@ import com.nbtaad.editor.install.UnitStatus
 
 @Composable
 fun HubScreen(vm: MainViewModel) {
+  BackHandler { vm.switchPlatform() }
   Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),

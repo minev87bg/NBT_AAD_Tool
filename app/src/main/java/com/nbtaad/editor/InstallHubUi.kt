@@ -1,5 +1,6 @@
 package com.nbtaad.editor
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -147,6 +148,7 @@ private fun PlatformPickButton(label: String, lit: Boolean, enabled: Boolean, on
 
 @Composable
 fun HubNbt1Screen(vm: MainViewModel) {
+    BackHandler { vm.switchPlatform() } // back = the platform choice, not out of the app
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

@@ -145,6 +145,11 @@ object NetworkBinder {
     }
 }
 
+/** A car that answered: the gateway's address and its VIN ([zgw] is null when only a head unit's SSH was found, over a VPN). */
+data class CarCandidate(val zgw: String?, val vin: String?, val viaVpn: Boolean = false, val hu: String? = null) {
+    val address: String get() = zgw ?: hu ?: "?"
+}
+
 object CarDetector {
     const val SSH_PORT = 22
 
@@ -174,30 +179,46 @@ object CarDetector {
         return out
     }
 
+    /** Is [ip] on one of the phone's own VPN networks (the /24 around the phone's address there)? */
+    fun isVpnAddress(ip: String): Boolean = vpnNetworks().any { CarNetLogic.onSubnet(ip, CarNetLogic.subnetOf(it.ip)) }
+
     /**
-     * Looks for a car shared over the phone's VPN: a host on the VPN's /24 whose port 6801 gives a VIN (the shared
-     * address relays the gateway and the head unit's SSH). Null when the phone has no VPN or nothing there is a car.
+     * Looks for cars shared over the phone's VPN. A VPN carries no broadcast (so the gateway's UDP identification
+     * never gets an answer there, for E-Sys either), so this asks the TCP port directly: the addresses used before
+     * ([known]) first, then every host of the VPN's /24 whose port 6801 is open; each that gives a VIN is a car (the
+     * shared address relays the gateway and the head unit's SSH). Hosts that only answer SSH like a head unit are
+     * listed too (a share without the gateway).
      */
-    fun detectVpn(progress: (String) -> Unit): DetectResult? {
+    fun findVpnCars(known: Collection<String>, progress: (String) -> Unit): List<CarCandidate> {
         val nets = vpnNetworks()
-        if (nets.isEmpty()) return null
-        progress("VPN found (" + nets.joinToString { "${it.name} ${it.ip}" } + "). Looking for a shared car on it…")
-        val hosts = nets.flatMap { it.sweepHosts() }.distinct()
-        val gw = sweep(hosts, Hsfz.TCP_PORT, 700).filterValues { it == PortState.OPEN }.keys.take(4)
-        for (c in gw) {
-            val vin = Hsfz.readVin(c) ?: continue
-            val ssh = sshOpen(c)
-            AppLog.i("Detect", "Result (VPN): shared car at $c, VIN $vin, SSH open $ssh")
-            return DetectResult(zgwIp = c, vin = vin, huIp = c, sshOpen = ssh, viaVpn = true)
+        if (nets.isEmpty()) return emptyList()
+        progress("VPN found: " + nets.joinToString { "${it.name} ${it.ip}" })
+        val cars = ArrayList<CarCandidate>()
+        fun ask(addrs: Collection<String>) {
+            for (c in addrs) {
+                if (cars.any { it.zgw == c }) continue
+                progress("Asking $c for a VIN…")
+                val vin = Hsfz.readVin(c)
+                if (vin != null) cars += CarCandidate(c, vin, viaVpn = true, hu = c)
+            }
         }
-        // only the SSH is shared (no gateway relay)
-        val ssh = sweep(hosts, SSH_PORT, 700).filterValues { it == PortState.OPEN }.keys.toList()
-        ssh.firstOrNull { isHeadUnitBanner(banner(it)) }?.let {
-            AppLog.i("Detect", "Result (VPN): head unit SSH at $it, no gateway")
-            return DetectResult(huIp = it, sshOpen = true, viaVpn = true)
+        val inNet = known.filter { k -> nets.any { CarNetLogic.onSubnet(k, CarNetLogic.subnetOf(it.ip)) } }
+        if (inNet.isNotEmpty()) {
+            progress("Trying the addresses used before: " + inNet.joinToString())
+            ask(sweep(inNet, Hsfz.TCP_PORT, 800).filterValues { it == PortState.OPEN }.keys)
         }
-        AppLog.i("Detect", "VPN ${nets.joinToString { it.ip }}: no shared car found (gateway candidates $gw, SSH $ssh)")
-        return null
+        val hosts = nets.flatMap { it.sweepHosts() }.distinct().filter { it !in inNet }
+        progress("Scanning ${hosts.size} VPN addresses for the gateway port ${Hsfz.TCP_PORT}…")
+        val gw = sweep(hosts, Hsfz.TCP_PORT, 700).filterValues { it == PortState.OPEN }.keys
+        progress(if (gw.isEmpty()) "No gateway port open on the VPN." else "Gateway port open on: ${gw.joinToString()}")
+        ask(gw.take(8))
+        if (cars.isEmpty()) {
+            progress("Looking for a head unit's SSH on the VPN…")
+            val ssh = sweep(hosts, SSH_PORT, 700).filterValues { it == PortState.OPEN }.keys
+            for (h in ssh.take(6)) if (isHeadUnitBanner(banner(h))) cars += CarCandidate(null, null, viaVpn = true, hu = h)
+        }
+        AppLog.i("Detect", "VPN ${nets.joinToString { it.ip }}: ${cars.size} car(s): ${cars.joinToString { "${it.address} ${it.vin ?: "no VIN"}" }}")
+        return cars
     }
 
     fun localNetworks(): List<LocalNet> {
@@ -222,8 +243,13 @@ object CarDetector {
     }
 
     /** Broadcast the HSFZ ident request on every phone network and wait for the ZGW to answer. */
-    fun discoverZgw(nets: List<LocalNet>): Hsfz.Ident? {
+    fun discoverZgw(nets: List<LocalNet>): Hsfz.Ident? = discoverZgws(nets, firstOnly = true).firstOrNull()
+
+    /** Every gateway that answers the broadcast with a real VIN (two cars on one network are both listed). */
+    fun discoverZgws(nets: List<LocalNet>, firstOnly: Boolean = false): List<Hsfz.Ident> {
+        val found = LinkedHashMap<String, Hsfz.Ident>()
         repeat(2) {
+            if (firstOnly && found.isNotEmpty()) return found.values.toList()
             for (net in nets) {
                 val targets = linkedSetOf(net.broadcast, "255.255.255.255")
                 if (net.ip.startsWith("169.254.")) targets += "169.254.255.255"
@@ -258,7 +284,10 @@ object CarDetector {
                             if (ident != null) {
                                 // only a gateway that gives a real VIN counts as a car
                                 val vin = ident.vin ?: Hsfz.readVin(ip)
-                                if (vin != null) return ident.copy(vin = vin)
+                                if (vin != null) {
+                                    found[ip] = ident.copy(vin = vin)
+                                    if (firstOnly) return found.values.toList()
+                                }
                             }
                         }
                     }
@@ -266,7 +295,7 @@ object CarDetector {
                 }
             }
         }
-        return null
+        return found.values.toList()
     }
 
     internal fun probe(host: String, port: Int, timeoutMs: Int): PortState? = try {
@@ -434,7 +463,11 @@ object CarDetector {
      * an SSH connection, which [detectSsh] looks for without this ZGW step. [hints]: the routers, DHCP and DNS servers
      * the phone was given (see [findHeadUnitOnRouter]).
      */
-    fun detect(hints: Collection<String> = emptyList(), progress: (String) -> Unit): DetectResult {
+    fun detect(
+        hints: Collection<String> = emptyList(),
+        choose: (List<CarCandidate>) -> CarCandidate? = { it.firstOrNull() },
+        progress: (String) -> Unit,
+    ): DetectResult {
         progress("Looking at the phone's networks…")
         val nets = localNetworks()
         if (nets.isEmpty()) {
@@ -447,9 +480,23 @@ object CarDetector {
             "Networks: " + nets.joinToString { "${it.name} ${it.ip}/${it.prefix}" } +
                 "\nLooking for the vehicle gateway (ZGW)…"
         )
-        val ident = discoverZgw(nets)
-        var zgw = ident?.ip
-        var vin = ident?.vin
+        val idents = discoverZgws(nets)
+        progress(
+            when (idents.size) {
+                0 -> "No gateway answered the broadcast."
+                1 -> "Gateway ${idents[0].ip} answered (VIN ${idents[0].vin})."
+                else -> "${idents.size} cars answered: " + idents.joinToString { "${it.ip} (${it.vin})" }
+            }
+        )
+        var zgw: String? = null
+        var vin: String? = null
+        if (idents.isNotEmpty()) {
+            val cands = idents.map { CarCandidate(it.ip, it.vin) }
+            val pick = if (cands.size > 1) choose(cands) else cands[0]
+            if (pick == null) return DetectResult(problem = "No car was chosen.")
+            zgw = pick.zgw
+            vin = pick.vin
+        }
         if (zgw == null) {
             progress("No answer to the broadcast, scanning for port ${Hsfz.TCP_PORT}…")
             val hosts = nets.flatMap { it.sweepHosts() }.distinct()
@@ -494,7 +541,13 @@ object CarDetector {
      * its packet-filter diagnosis. Used by everything except Prepare headunit, which needs the gateway too (codings,
      * and the gateway's own reset) and so uses [detect] instead.
      */
-    fun detectSsh(hints: Collection<String> = emptyList(), progress: (String) -> Unit): DetectResult {
+    fun detectSsh(
+        hints: Collection<String> = emptyList(),
+        knownZgw: String? = null,
+        knownVin: String? = null,
+        choose: (List<CarCandidate>) -> CarCandidate? = { it.firstOrNull() },
+        progress: (String) -> Unit,
+    ): DetectResult {
         progress("Looking at the phone's networks…")
         val nets = localNetworks()
         if (nets.isEmpty()) {
@@ -503,14 +556,31 @@ object CarDetector {
                     "Switch your hotspot on / join the vehicle's WiFi and try again."
             )
         }
-        progress("Networks: " + nets.joinToString { "${it.name} ${it.ip}/${it.prefix}" } + "\nLooking for the head unit's SSH…")
-        val (hu, open) = findHeadUnit(nets, zgw = null)
+        progress("Networks: " + nets.joinToString { "${it.name} ${it.ip}/${it.prefix}" })
+        if (knownZgw != null && nets.any { CarNetLogic.onSubnet(knownZgw, CarNetLogic.subnetOf(it.ip)) }) {
+            // the gateway is already known (Platform Detect found it): ask it straight away, no new search
+            progress("Asking the known gateway $knownZgw for the head unit's address…")
+            val ip = viaGateway(knownZgw)
+            if (ip != null) {
+                progress("The gateway says the head unit is $ip. Checking SSH…")
+                val open = sshOpen(ip)
+                AppLog.i("Detect", "Result (SSH only): head unit $ip from the known gateway $knownZgw, SSH open $open")
+                if (open) return DetectResult(zgwIp = knownZgw, vin = knownVin, huIp = ip, sshOpen = true)
+                progress("SSH is closed on $ip. Searching the network as well…")
+            } else progress("The gateway did not give an address. Searching the network…")
+        }
+        progress("Looking for the head unit's SSH…")
+        val (hu, open) = findHeadUnit(nets, zgw = knownZgw)
         if (hu != null) {
             AppLog.i("Detect", "Result (SSH only): head unit $hu, SSH open $open")
             return DetectResult(huIp = hu, sshOpen = open)
         }
         progress("No SSH answer. Asking the vehicle's gateway for the head unit's address…")
-        val ident = discoverZgw(nets)
+        val idents = discoverZgws(nets)
+        val ident = when {
+            idents.size > 1 -> choose(idents.map { CarCandidate(it.ip, it.vin) })?.let { c -> idents.first { it.ip == c.zgw } }
+            else -> idents.firstOrNull()
+        }
         if (ident != null) {
             val ip = viaGateway(ident.ip)
             if (ip != null) {

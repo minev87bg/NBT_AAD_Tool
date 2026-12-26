@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.nbtaad.editor.net.CarCandidate
 import com.nbtaad.editor.data.ThemeMode
 import com.nbtaad.editor.env.ConfigParser
 import com.nbtaad.editor.env.CustomOption
@@ -150,6 +151,7 @@ fun App(vm: MainViewModel) {
         if (vm.probeDialog) ProbeDialog(vm)
         if (vm.resetWindowOpen) ResetWindowDialog(vm)
         if (vm.connectionStatusDialog) ConnectionStatusDialog(vm)
+        vm.carChoice?.let { CarChooserDialog(vm, it) }
     }
 }
 
@@ -485,6 +487,33 @@ internal fun UpdateAvailableDialog(vm: MainViewModel) {
         dismissButton = {
             if (!busy) TextButton(onClick = { vm.dismissUpdateDialog() }) { Text("Later") }
         },
+    )
+}
+
+/** Several cars answered (WiFi, cable or a VPN with more than one shared car): pick the one to work on. */
+@Composable
+internal fun CarChooserDialog(vm: MainViewModel, cars: List<CarCandidate>) {
+    AlertDialog(
+        onDismissRequest = { vm.pickCar(null) },
+        title = { Text("Which car?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("More than one car answered. The one you pick is remembered by its VIN.", fontSize = 12.sp)
+                cars.forEach { c ->
+                    OutlinedButton(
+                        onClick = { vm.pickCar(c) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(c.vin ?: "VIN not known", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(c.address + if (c.viaVpn) "  ·  over the VPN" else "", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { vm.pickCar(null) }) { Text("Cancel") } },
     )
 }
 

@@ -1,5 +1,6 @@
 package com.nbtaad.editor
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,7 @@ import com.nbtaad.editor.mgu.McController
 @Composable
 fun HubMguScreen(vm: MainViewModel) {
     val mc = vm.mc
+    BackHandler { vm.switchPlatform() }
     var showScanner by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
