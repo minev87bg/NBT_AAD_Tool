@@ -63,6 +63,8 @@ data class DetectResult(
      * filter (PF) blocks the phone. [problem] says what to do.
      */
     val pfBlocked: Boolean = false,
+    /** The car was found (or is set) on a VPN: one shared address relays the gateway (6801) and the head unit's SSH (22). */
+    val viaVpn: Boolean = false,
 )
 
 object NetworkBinder {
@@ -150,6 +152,53 @@ object CarDetector {
     private val KNOWN_HU = listOf("169.254.199.99", "169.254.199.119")
 
     private val SKIP_IF = listOf("lo", "rmnet", "ccmni", "dummy", "tun", "v4-", "clat", "ifb", "sit")
+
+    private val VPN_IF = listOf("tun", "wg", "ppp", "ipsec", "tailscale", "zt")
+
+    /** Interface names a VPN app creates (WireGuard, OpenVPN, Tailscale, ZeroTier...). Pure, for tests. */
+    internal fun isVpnInterface(name: String): Boolean = VPN_IF.any { name.lowercase().startsWith(it) }
+
+    /** The phone's own VPN networks (up, IPv4): where a car shared over a VPN can be. */
+    fun vpnNetworks(): List<LocalNet> {
+        val out = ArrayList<LocalNet>()
+        try {
+            for (ni in Collections.list(NetworkInterface.getNetworkInterfaces() ?: return out)) {
+                if (!ni.isUp || ni.isLoopback || !isVpnInterface(ni.name)) continue
+                for (ia in ni.interfaceAddresses) {
+                    val a = ia.address
+                    if (a is Inet4Address && !a.isLoopbackAddress) out += LocalNet(ni.name, a.hostAddress ?: continue, ia.networkPrefixLength.toInt())
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    /**
+     * Looks for a car shared over the phone's VPN: a host on the VPN's /24 whose port 6801 gives a VIN (the shared
+     * address relays the gateway and the head unit's SSH). Null when the phone has no VPN or nothing there is a car.
+     */
+    fun detectVpn(progress: (String) -> Unit): DetectResult? {
+        val nets = vpnNetworks()
+        if (nets.isEmpty()) return null
+        progress("VPN found (" + nets.joinToString { "${it.name} ${it.ip}" } + "). Looking for a shared car on it…")
+        val hosts = nets.flatMap { it.sweepHosts() }.distinct()
+        val gw = sweep(hosts, Hsfz.TCP_PORT, 700).filterValues { it == PortState.OPEN }.keys.take(4)
+        for (c in gw) {
+            val vin = Hsfz.readVin(c) ?: continue
+            val ssh = sshOpen(c)
+            AppLog.i("Detect", "Result (VPN): shared car at $c, VIN $vin, SSH open $ssh")
+            return DetectResult(zgwIp = c, vin = vin, huIp = c, sshOpen = ssh, viaVpn = true)
+        }
+        // only the SSH is shared (no gateway relay)
+        val ssh = sweep(hosts, SSH_PORT, 700).filterValues { it == PortState.OPEN }.keys.toList()
+        ssh.firstOrNull { isHeadUnitBanner(banner(it)) }?.let {
+            AppLog.i("Detect", "Result (VPN): head unit SSH at $it, no gateway")
+            return DetectResult(huIp = it, sshOpen = true, viaVpn = true)
+        }
+        AppLog.i("Detect", "VPN ${nets.joinToString { it.ip }}: no shared car found (gateway candidates $gw, SSH $ssh)")
+        return null
+    }
 
     fun localNetworks(): List<LocalNet> {
         val out = ArrayList<LocalNet>()

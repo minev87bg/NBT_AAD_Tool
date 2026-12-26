@@ -149,7 +149,7 @@ fun PrepareScreen(vm: MainViewModel) {
             else -> {
                 Text(
                     "Connect the vehicle over its Ethernet port (an ENET/OBD cable, not the Android Auto WiFi) to prepare " +
-                        "the head unit.",
+                        "the head unit, or join the VPN the car is shared on (it is found there by itself).",
                     fontSize = 12.sp, color = muted,
                 )
             }

@@ -707,11 +707,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         emptyList()
     }
 
-    /** The full detection (gateway and head unit): only Prepare headunit needs this. See [detectCarSsh] for everything else. */
-    private fun detectCar(progress: (String) -> Unit): DetectResult = CarDetector.detect(netHints(), progress)
+    /**
+     * The full detection (gateway and head unit): Prepare headunit and the gateway actions need this. See [detectCarSsh]
+     * for everything else. A remote (VPN) connection that is already set is only re-checked; with nothing found on the
+     * local networks the phone's VPN is searched for a shared car (and, when one is there, used from then on).
+     */
+    private fun detectCar(progress: (String) -> Unit): DetectResult {
+        if (NetworkBinder.remoteMode) return remoteResult()
+        val r = CarDetector.detect(netHints(), progress)
+        if (r.zgwIp != null || (r.huIp != null && r.sshOpen)) return r
+        return vpnResult(progress) ?: r
+    }
 
     /** SSH only, no gateway: what every page besides Prepare headunit looks for (see [rescanForHost]). */
-    private fun detectCarSsh(progress: (String) -> Unit): DetectResult = CarDetector.detectSsh(netHints(), progress)
+    private fun detectCarSsh(progress: (String) -> Unit): DetectResult {
+        val r = CarDetector.detectSsh(netHints(), progress)
+        if (r.huIp != null && r.sshOpen) return r
+        return vpnResult(progress) ?: r
+    }
+
+    /** The remote (VPN) addresses that are set, checked again: gateway gives a VIN, SSH answers. */
+    private fun remoteResult(): DetectResult {
+        val z = detect.zgw ?: detect.hu
+        val h = detect.hu ?: z
+        val vin = z?.let { Hsfz.readVin(it) }
+        val ssh = h?.let { val (host, port) = parseHostPort(it, CarDetector.SSH_PORT); CarDetector.sshOpenAt(host, port) } ?: false
+        val problem = if (vin == null && !ssh) "No answer from ${z ?: h ?: "the shared address"} over the VPN. Check the remote connection." else null
+        return DetectResult(zgwIp = z, vin = vin, huIp = h, sshOpen = ssh, viaVpn = true, problem = problem)
+    }
+
+    /** Searches the phone's VPN for a shared car; when found, the app stays unbound from WiFi so traffic keeps using the VPN. */
+    private fun vpnResult(progress: (String) -> Unit): DetectResult? {
+        if (CarDetector.vpnNetworks().isEmpty()) return null
+        NetworkBinder.unbind(ctx) // a bound WiFi would send the packets around the VPN
+        val v = CarDetector.detectVpn(progress)
+        if (v != null) NetworkBinder.remoteMode = true else NetworkBinder.bindToLocalNetwork(ctx)
+        return v
+    }
 
     /** Global "Detect HU" from the 3-dot menu: clears any manual override on NBT1, re-scans the car and refreshes
      *  the current NBT1 status if that screen is open. */
@@ -751,9 +783,14 @@ fun detectCarNow() {
      */
     private fun applyResult(r: DetectResult) {
         AppLog.i("Detect", "Applied: gateway ${r.zgwIp}, VIN ${r.vin}, head unit ${r.huIp}, SSH ${r.sshOpen}, problem ${r.problem}")
-        detect = DetectState(r.zgwIp != null || r.viaCarWifi, r.zgwIp, r.huIp, r.vin, r.sshOpen, r.viaCarWifi, r.pfBlocked)
+        detect = DetectState(r.zgwIp != null || r.viaCarWifi || r.viaVpn, r.zgwIp, r.huIp, r.vin, r.sshOpen, r.viaCarWifi, r.pfBlocked)
         feedbackError = false
         feedback = when {
+            r.viaVpn && r.sshOpen -> "Connected over the VPN (${r.huIp ?: r.zgwIp}). SSH is open."
+            r.viaVpn -> {
+                feedbackError = true
+                r.problem ?: "Car found over the VPN, but SSH is closed. Use the reset button or open SSH."
+            }
             r.pfBlocked -> {
                 feedbackError = true
                 r.problem ?: HeadUnitLight.PF_PROBLEM
@@ -774,7 +811,7 @@ fun detectCarNow() {
                 r.problem ?: "No head unit found."
             }
         }
-        if (r.huIp != null && r.sshOpen) markCarNetwork(r.huIp)
+        if (r.huIp != null && r.sshOpen && !r.viaVpn) markCarNetwork(r.huIp)
     }
 
     /**
