@@ -172,12 +172,19 @@ object JjAa {
         val timeout = 30_000L + data.size / 4
         val w = exec("cat > '$tmp'", stdin = data, timeoutMs = timeout)
         if (w.exit != 0) throw IOException("Writing $target failed: ${w.err.trim().ifEmpty { "exit ${w.exit}" }}")
+        // The byte count, by whatever the head unit's shell has: `wc` is missing on some units (this printed an empty
+        // size there), so `ls -l` (5th field) and then `cksum` (2nd field) are tried; with none of them the write
+        // is accepted unchecked (the cat itself exited 0) instead of failing a good install.
         val r = exec(
             "sz=\$(wc -c < '$tmp' 2>/dev/null | tr -d ' '); " +
-                "[ \"\$sz\" = \"${data.size}\" ] || { rm -f '$tmp'; echo SIZE_MISMATCH:\$sz; exit 2; }; " +
+                "[ -n \"\$sz\" ] || { set -- \$(ls -l '$tmp' 2>/dev/null); sz=\$5; }; " +
+                "[ -n \"\$sz\" ] || { set -- \$(cksum '$tmp' 2>/dev/null); sz=\$2; }; " +
+                "if [ -z \"\$sz\" ]; then echo SIZE_UNKNOWN; " +
+                "elif [ \"\$sz\" != \"${data.size}\" ]; then rm -f '$tmp'; echo SIZE_MISMATCH:\$sz; exit 2; fi; " +
                 "chmod $mode '$tmp' && mv '$tmp' '$target'",
             timeoutMs = 15_000,
         )
+        if (r.text.contains("SIZE_UNKNOWN")) AppLog.w("JjAa", "No tool on the head unit to count the bytes of $target: written unchecked")
         if (r.exit != 0) {
             if (r.text.contains("SIZE_MISMATCH")) {
                 throw IOException("Size mismatch writing $target (got ${r.text.trim()}, expected ${data.size})")
